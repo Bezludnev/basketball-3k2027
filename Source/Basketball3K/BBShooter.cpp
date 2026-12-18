@@ -1,11 +1,9 @@
 #include "BBShooter.h"
 
 #include "BBBall.h"
-#include "BBAnimInstance.h"
-#include "Animation/AnimSequence.h"
-#include "Animation/Skeleton.h"
+#include "BBCharacterAnimComponent.h"
+#include "BBMoveSet.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Engine/SkeletalMesh.h"
 #include "BBHoop.h"
 #include "BBUtils.h"
 #include "Camera/CameraComponent.h"
@@ -226,6 +224,8 @@ ABBShooter::ABBShooter()
 	Body->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetVisibility(false);
+
+	CharacterAnim = CreateDefaultSubobject<UBBCharacterAnimComponent>(TEXT("CharacterAnim"));
 }
 
 void ABBShooter::BeginPlay()
@@ -278,433 +278,26 @@ void ABBShooter::BuildBody()
 
 void ABBShooter::SetupSkeletal()
 {
-	bSkeletal = false;
-	if (!bUseSkeletalCharacter)
+	if (!bUseSkeletalCharacter || !CharacterAnim->Setup(Body, UBBMoveSet::Resolve(MoveSetAsset)))
 	{
 		return;
 	}
-	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	auto Anim = [](const TCHAR* Path) { return LoadObject<UAnimSequence>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet); };
-	AnimIdle = Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
-	AnimJog = {
-		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Fwd.MF_Unarmed_Jog_Fwd")),
-		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Bwd.MF_Unarmed_Jog_Bwd")),
-		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Left.MF_Unarmed_Jog_Left")),
-		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Right.MF_Unarmed_Jog_Right")) };
-	if (!Mesh || !AnimIdle)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mannequin not found in Content/Characters/Mannequins, using the primitive figure"));
-		return;
-	}
-
-	Body->SetSkeletalMesh(Mesh);
-	Body->SetAnimInstanceClass(UBBAnimInstance::StaticClass());
-	Body->SetVisibility(true);
 	for (UStaticMeshComponent* Part : Parts)
 	{
 		Part->SetVisibility(false);
 	}
-	bSkeletal = true;
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Using the skeletal mannequin"));
-	SetupMocap();
 }
 
-void ABBShooter::UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2])
+FBBAnimFrameInput ABBShooter::MakeAnimInput(float JumpLift) const
 {
-	UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance());
-	if (!AI)
-	{
-		return;
-	}
-
-	// Body goes up with the jump; legs/torso come from the animations
-	Body->SetRelativeLocation(FVector(0.f, 0.f, bMocap ? 0.f : P.FootLift)); // mocap clips jump by themselves
-
-	// Locomotion: idle <-> jog in the dominant direction, play rate matched to the speed
-	const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
-	const float Speed = LocalVel.Size2D();
-	const float K = FMath::Clamp(Speed / FMath::Max(JogAnimSpeed * 0.6f, 1.f), 0.f, 1.f);
-	int32 Dir = 0;
-	if (FMath::Abs(LocalVel.X) >= FMath::Abs(LocalVel.Y))
-	{
-		Dir = LocalVel.X >= 0.f ? 0 : 1;
-	}
-	else
-	{
-		Dir = LocalVel.Y < 0.f ? 2 : 3;
-	}
-	UAnimSequence* Jog = AnimJog.IsValidIndex(Dir) ? AnimJog[Dir].Get() : nullptr;
-	const float Rate = Speed > 10.f ? FMath::Clamp(Speed / FMath::Max(JogAnimSpeed, 1.f), 0.6f, 1.5f) : 1.f;
-	AI->SetBase(AnimIdle, Jog, Jog ? K : 0.f, Rate);
-
-	if (bMocap)
-	{
-		// Mocap drives the whole body; legs blend from the dribble clip into the jog when moving
-		AI->SetBase(bBallHeld ? McDribble.Get() : AnimIdle.Get(), Jog, Jog ? K : 0.f, Rate);
-	}
-
-	// Arms: IK to the procedural hands (ball handling) while we have the ball or shoot (not needed with mocap)
-	const float Target = (!bMocap && (bBallHeld || AnimTime >= 0.f)) ? 1.f : 0.f;
-	ArmIKAlpha = FMath::FInterpTo(ArmIKAlpha, Target, Dt, 8.f);
-	if (ArmIKAlpha < 0.001f)
-	{
-		ArmIKAlpha = 0.f;
-	}
-	const FTransform ToCS = Body->GetRelativeTransform();
-	AI->SetArmIK(ArmIKAlpha,
-		ToCS.InverseTransformPosition(WristLocal[0]), ToCS.InverseTransformPosition(ElbowLocal[0]),
-		ToCS.InverseTransformPosition(WristLocal[1]), ToCS.InverseTransformPosition(ElbowLocal[1]));
-}
-
-namespace
-{
-	const TCHAR* PalmBoneNames[2][2] = { { TEXT("middle_01_l"), TEXT("hand_l") }, { TEXT("middle_01_r"), TEXT("hand_r") } };
-
-	int32 FindPalmBone(const FReferenceSkeleton& Ref, int32 Hand)
-	{
-		for (const TCHAR* N : PalmBoneNames[Hand])
-		{
-			const int32 I = Ref.FindBoneIndex(FName(N));
-			if (I != INDEX_NONE) return I;
-		}
-		return INDEX_NONE;
-	}
-
-	// Component-space bone position of a clip at time T (root XY locked like in the anim instance)
-	FVector ClipBoneCS(const UAnimSequence* Seq, const FReferenceSkeleton& Ref, int32 Bone, float T)
-	{
-		FTransform Acc = FTransform::Identity;
-		const FAnimExtractContext Ctx(double(T), false);
-		for (int32 i = Bone; i != INDEX_NONE; i = Ref.GetParentIndex(i))
-		{
-			FTransform L;
-			Seq->GetBoneTransform(L, FSkeletonPoseBoneIndex(i), Ctx, false);
-			if (i == 0)
-			{
-				L.SetTranslation(FVector(0.f, 0.f, L.GetTranslation().Z));
-			}
-			Acc = Acc * L;
-		}
-		return Acc.GetLocation();
-	}
-
-	// Hand contacts in a dribble clip: each hand "top -> lowest point" stroke that ends low enough is a catch -> push
-	TArray<FBBContact> FindContacts(const UAnimSequence* Seq)
-	{
-		TArray<FBBContact> Out;
-		const USkeleton* Sk = Seq ? Seq->GetSkeleton() : nullptr;
-		if (!Sk)
-		{
-			return Out;
-		}
-		const FReferenceSkeleton& Ref = Sk->GetReferenceSkeleton();
-		const float Dt = 1.f / 60.f;
-		const int32 N = FMath::Max(2, FMath::FloorToInt(Seq->GetPlayLength() / Dt));
-		for (int32 Hand = 0; Hand < 2; ++Hand)
-		{
-			const int32 Bone = FindPalmBone(Ref, Hand);
-			if (Bone == INDEX_NONE)
-			{
-				continue;
-			}
-			TArray<float> Z;
-			Z.SetNum(N);
-			for (int32 i = 0; i < N; ++i)
-			{
-				Z[i] = float(ClipBoneCS(Seq, Ref, Bone, i * Dt).Z);
-			}
-			// Extrema with hysteresis (ignores small wobbles)
-			constexpr float Hys = 6.f;
-			TArray<TPair<int32, bool>> Ext; // index, is max
-			int32 Dir = 1, ExtI = 0;
-			for (int32 i = 1; i < N; ++i)
-			{
-				if (Dir > 0)
-				{
-					if (Z[i] > Z[ExtI]) ExtI = i;
-					else if (Z[ExtI] - Z[i] > Hys) { Ext.Add({ ExtI, true }); Dir = -1; ExtI = i; }
-				}
-				else
-				{
-					if (Z[i] < Z[ExtI]) ExtI = i;
-					else if (Z[i] - Z[ExtI] > Hys) { Ext.Add({ ExtI, false }); Dir = 1; ExtI = i; }
-				}
-			}
-			for (int32 k = 0; k + 1 < Ext.Num(); ++k)
-			{
-				if (Ext[k].Value && !Ext[k + 1].Value)
-				{
-					const float Top = Z[Ext[k].Key], Low = Z[Ext[k + 1].Key];
-					if (Top - Low > 12.f && Low < 95.f)
-					{
-						FBBContact C;
-						C.Start = Ext[k].Key * Dt;
-						C.End = Ext[k + 1].Key * Dt;
-						C.Hand = Hand;
-						Out.Add(C);
-					}
-				}
-			}
-		}
-		Out.Sort([](const FBBContact& A, const FBBContact& B) { return A.Start < B.Start; });
-		return Out;
-	}
-
-	// Facing + pelvis offset correction so the clip faces the mannequin's forward (+Y) and stands at the origin
-	FTransform ComputeClipFix(const UAnimSequence* Seq, float T0, float T1)
-	{
-		const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
-		const int32 CL = Ref.FindBoneIndex(TEXT("clavicle_l")), CR = Ref.FindBoneIndex(TEXT("clavicle_r"));
-		const int32 Pelvis = Ref.FindBoneIndex(TEXT("pelvis"));
-		if (CL == INDEX_NONE || CR == INDEX_NONE || Pelvis == INDEX_NONE)
-		{
-			return FTransform::Identity;
-		}
-		FVector Fwd = FVector::ZeroVector, Pel = FVector::ZeroVector;
-		constexpr int32 N = 24;
-		for (int32 i = 0; i < N; ++i)
-		{
-			const float T = FMath::Lerp(T0, T1, (i + 0.5f) / N);
-			const FVector Right = ClipBoneCS(Seq, Ref, CR, T) - ClipBoneCS(Seq, Ref, CL, T);
-			Fwd += FVector::CrossProduct(Right, FVector::UpVector).GetSafeNormal2D(); // mannequin: right = -X, forward = +Y
-			Pel += ClipBoneCS(Seq, Ref, Pelvis, T);
-		}
-		Fwd = Fwd.GetSafeNormal2D();
-		if (Fwd.IsNearlyZero())
-		{
-			return FTransform::Identity;
-		}
-		const float YawDeg = 90.f - FMath::RadiansToDegrees(FMath::Atan2(float(Fwd.Y), float(Fwd.X)));
-		const FQuat Rot(FVector::UpVector, FMath::DegreesToRadians(YawDeg));
-		const FVector PelRot = Rot.RotateVector(Pel / N);
-		return FTransform(Rot, FVector(-PelRot.X, -PelRot.Y, 0.f));
-	}
-
-	// Release = shooting hand at its highest point (arm extended), a touch earlier
-	float FindShotRelease(const UAnimSequence* Seq)
-	{
-		const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
-		const int32 Bone = FindPalmBone(Ref, 1);
-		const float Len = Seq->GetPlayLength();
-		float Best = Len * 0.5f, BestZ = -1e9f;
-		for (float T = 0.f; T < Len * 0.85f; T += 1.f / 60.f)
-		{
-			const float Zt = Bone != INDEX_NONE ? float(ClipBoneCS(Seq, Ref, Bone, T).Z) : 0.f;
-			if (Zt > BestZ) { BestZ = Zt; Best = T; }
-		}
-		return FMath::Max(Best - 0.03f, 0.05f);
-	}
-
-	// Ball between two hand contacts: down to the floor, bounce (restitution ~0.78), up into the next hand.
-	FVector BounceBall(const FVector& P0, const FVector& P1, float S, float D, float FloorZ)
-	{
-		const float G = 980.f, E = 0.78f, R = BBBallDims::Radius;
-		D = FMath::Max(D, 0.05f);
-		S = FMath::Clamp(S, 0.f, D);
-		const float H0 = FMath::Max(float(P0.Z) - FloorZ - R, 1.f);
-		const float H1 = FMath::Max(float(P1.Z) - FloorZ - R, 1.f);
-		auto Miss = [&](float Tb)
-		{
-			const float V0 = (H0 - 0.5f * G * Tb * Tb) / Tb;
-			const float Tu = D - Tb;
-			return E * (V0 + G * Tb) * Tu - 0.5f * G * Tu * Tu - H1;
-		};
-		float Lo = 0.02f * D, Hi = FMath::Min(0.98f * D, FMath::Sqrt(2.f * H0 / G)); // V0 >= 0
-		float Tb = 0.4f * D;
-		if (Hi > Lo)
-		{
-			float FLo = Miss(Lo), FHi = Miss(Hi);
-			if (FLo * FHi <= 0.f)
-			{
-				for (int32 It = 0; It < 30; ++It)
-				{
-					const float Mid = 0.5f * (Lo + Hi);
-					const float FM = Miss(Mid);
-					if (FLo * FM <= 0.f) { Hi = Mid; FHi = FM; } else { Lo = Mid; FLo = FM; }
-				}
-				Tb = 0.5f * (Lo + Hi);
-			}
-			else
-			{
-				Tb = FMath::Abs(FLo) < FMath::Abs(FHi) ? Lo : Hi;
-			}
-		}
-		float Z;
-		if (S < Tb)
-		{
-			const float V0 = (H0 - 0.5f * G * Tb * Tb) / Tb;
-			Z = H0 - V0 * S - 0.5f * G * S * S;
-		}
-		else
-		{
-			const float Tu = FMath::Max(D - Tb, 0.01f);
-			const float Vu = (H1 + 0.5f * G * Tu * Tu) / Tu; // arrives exactly in the next hand
-			const float U = S - Tb;
-			Z = Vu * U - 0.5f * G * U * U;
-		}
-		const FVector XY = FMath::Lerp(P0, P1, S / D);
-		return FVector(XY.X, XY.Y, FloorZ + R + FMath::Max(Z, 0.f));
-	}
-}
-
-void ABBShooter::SetupMocap()
-{
-	auto Anim = [](const TCHAR* Path) { return LoadObject<UAnimSequence>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet); };
-	McDribble = Anim(TEXT("/Game/Mocap/Basketball/MC_Stationary_Dribble.MC_Stationary_Dribble"));
-	McShot = Anim(TEXT("/Game/Mocap/Basketball/MC_Mid_Range_Jump_Shot.MC_Mid_Range_Jump_Shot"));
-	if (!McDribble || !McShot)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mocap clips not found in /Game/Mocap/Basketball (run Tools/unreal/import_mocap.py), using procedural arms"));
-		return;
-	}
-	DribbleFix = ComputeClipFix(McDribble, 0.f, McDribble->GetPlayLength());
-	DribbleContacts = FindContacts(McDribble);
-	McShotRelease = FindShotRelease(McShot);
-	McShotStart = FMath::Max(0.f, McShotRelease - 1.1f); // gather + rise + release, skip the clip's lead-in
-	ShotFix = ComputeClipFix(McShot, McShotStart, McShotRelease);
-	if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
-	{
-		AI->SetClipFix(McDribble, DribbleFix);
-		AI->SetClipFix(McShot, ShotFix);
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Clip fixes: dribble yaw %.0f off (%.0f, %.0f), shot yaw %.0f off (%.0f, %.0f)"),
-		DribbleFix.Rotator().Yaw, DribbleFix.GetTranslation().X, DribbleFix.GetTranslation().Y,
-		ShotFix.Rotator().Yaw, ShotFix.GetTranslation().X, ShotFix.GetTranslation().Y);
-	bMocap = DribbleContacts.Num() > 0;
-
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap dribble %s: %.2fs, %d contacts"), *McDribble->GetName(), McDribble->GetPlayLength(), DribbleContacts.Num());
-	for (const FBBContact& C : DribbleContacts)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[Basketball3K]   contact %s %.2f -> %.2f"), C.Hand ? TEXT("R") : TEXT("L"), C.Start, C.End);
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap shot %s: %.2fs, release at %.2fs, played from %.2fs"), *McShot->GetName(), McShot->GetPlayLength(), McShotRelease, McShotStart);
-	if (!bMocap)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] No hand contacts found in the dribble clip, using procedural arms"));
-	}
-}
-
-FVector ABBShooter::PalmWorld(int32 Hand) const
-{
-	for (const TCHAR* N : PalmBoneNames[Hand])
-	{
-		if (Body->GetBoneIndex(FName(N)) != INDEX_NONE)
-		{
-			return Body->GetBoneLocation(FName(N));
-		}
-	}
-	return Body->GetComponentLocation() + FVector(0.f, 0.f, 100.f);
-}
-
-FVector ABBShooter::ShotHoldBallWorld() const
-{
-	// Two hands on the sides of the ball -> between the palms; shooting hand under the ball -> above the right palm
-	const FVector L = PalmWorld(0), Rp = PalmWorld(1);
-	const float R = BBBallDims::Radius;
-	const float Apart = FMath::SmoothStep(2.f * R + 6.f, 2.f * R + 22.f, float(FVector::Dist(L, Rp)));
-	return FMath::Lerp((L + Rp) * 0.5f, Rp + FVector(0.f, 0.f, R + 2.f), Apart);
-}
-
-void ABBShooter::UpdateMocap(float Dt)
-{
-	if (!bMocap || !Ball)
-	{
-		return;
-	}
-	UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance());
-	if (!AI)
-	{
-		return;
-	}
-
-	// Dribble clip runs a bit faster when running; its time drives both the upper body and the ball
-	const float K = FMath::Clamp(float(MoveVelocity.Size2D()) / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
-	const float Len = McDribble->GetPlayLength();
-	DribbleClipTime = FMath::Fmod(DribbleClipTime + Dt * FMath::Lerp(1.f, 1.25f, K), Len);
-	const bool bDribbling = bBallHeld && State == EBBShotState::Ready && AnimTime < 0.f;
-	AI->SetUpper(McDribble, DribbleClipTime, bDribbling ? 1.f : 0.f);
-
-	if (!bBallHeld)
-	{
-		bMocapPrevHeld = false;
-		bHaveContactBall = false;
-		return;
-	}
-
-	const bool bShooting = AnimTime >= 0.f;
-	if (!bMocapPrevHeld)
-	{
-		// Ball comes back into the hands (after a shot): blend from where it is
-		BallFromWorld = Ball->GetActorLocation();
-		BallFromAlpha = 0.f;
-	}
-	bMocapPrevHeld = true;
-
-	const float R = BBBallDims::Radius;
-	const FVector Down(0.f, 0.f, R + 2.5f);
-	FVector Target;
-	if (bShooting)
-	{
-		if (bHaveContactBall)
-		{
-			// Gather: blend from the dribble into the shooting hold
-			BallFromWorld = Ball->GetActorLocation();
-			BallFromAlpha = 0.f;
-			bHaveContactBall = false;
-		}
-		Target = ShotHoldBallWorld();
-	}
-	else
-	{
-		const float T = DribbleClipTime;
-		const FBBContact* In = nullptr;
-		for (const FBBContact& C : DribbleContacts)
-		{
-			if (T >= C.Start && T <= C.End) { In = &C; break; }
-		}
-		if (In)
-		{
-			Target = PalmWorld(In->Hand) - Down;
-			LastContactBall = Target;
-			bHaveContactBall = true;
-		}
-		else
-		{
-			// Previous release and next catch (wrapping around the loop)
-			const FBBContact* Prev = &DribbleContacts.Last();
-			float PrevEnd = Prev->End - Len;
-			const FBBContact* Next = &DribbleContacts[0];
-			float NextStart = Next->Start + Len;
-			for (const FBBContact& C : DribbleContacts)
-			{
-				if (C.End <= T && C.End > PrevEnd) { Prev = &C; PrevEnd = C.End; }
-				if (C.Start >= T && C.Start < NextStart) { Next = &C; NextStart = C.Start; }
-			}
-			const FVector P0 = bHaveContactBall ? LastContactBall : PalmWorld(Prev->Hand) - Down;
-			const FVector P1 = PalmWorld(Next->Hand) - Down;
-			Target = BounceBall(P0, P1, T - PrevEnd, NextStart - PrevEnd, float(GetActorLocation().Z));
-		}
-	}
-
-	BallFromAlpha = FMath::Min(BallFromAlpha + Dt / 0.25f, 1.f);
-	const FVector BallW = FMath::Lerp(BallFromWorld, Target, FMath::SmoothStep(0.f, 1.f, BallFromAlpha));
-	if (BallW.ContainsNaN() || Target.ContainsNaN())
-	{
-		return; // never feed NaN into physics/render
-	}
-
-	// Spin from the horizontal motion
-	if (Dt > KINDA_SMALL_NUMBER)
-	{
-		const FVector VH = (BallW - Ball->GetActorLocation()) * FVector(1.f, 1.f, 0.f) / Dt;
-		const FVector Omega = FVector::CrossProduct(FVector::UpVector, VH) / R;
-		const float Rad = Omega.Size() * Dt;
-		if (Rad > KINDA_SMALL_NUMBER && Rad < 1.f)
-		{
-			Ball->SetActorRotation(FQuat(Omega.GetSafeNormal(), Rad) * Ball->GetActorQuat(), ETeleportType::TeleportPhysics);
-		}
-	}
-	Ball->Hold(BallW);
+	FBBAnimFrameInput In;
+	In.LocalVelocity = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
+	In.MaxMoveSpeed = MoveSpeed;
+	In.bBallHeld = bBallHeld;
+	In.bShooting = AnimTime >= 0.f;
+	In.bDribbling = bBallHeld && State == EBBShotState::Ready && AnimTime < 0.f;
+	In.JumpLift = JumpLift;
+	return In;
 }
 
 bool ABBShooter::ResolveWorldRefs()
@@ -772,7 +365,8 @@ void ABBShooter::Tick(float DeltaSeconds)
 	UpdateDribble(DeltaSeconds);
 	UpdateShot(DeltaSeconds);
 	UpdatePose(DeltaSeconds);
-	UpdateMocap(DeltaSeconds);
+	// After UpdatePose (which feeds the body): advances the mocap dribble and places the held ball
+	CharacterAnim->UpdateBall(DeltaSeconds, Ball, MakeAnimInput(0.f), float(GetActorLocation().Z));
 	UpdateCamera();
 }
 
@@ -959,15 +553,8 @@ void ABBShooter::UpdateDribble(float Dt)
 
 void ABBShooter::StartShot()
 {
-	if (bMocap)
-	{
-		if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
-		{
-			AI->PlayAction(McShot, 0.2f, 0.35f, 1.f, McShotStart);
-		}
-		ShotReleaseAt = McShotRelease - McShotStart;
-		ShotEndAt = FMath::Min(McShot->GetPlayLength() - McShotStart, ShotReleaseAt + 1.3f);
-	}
+	// Mocap replaces the procedural shot timeline with the clip's own release / end
+	CharacterAnim->PlayShot(ShotReleaseAt, ShotEndAt);
 	LockedMeter = GetMeter();
 	State = EBBShotState::Shooting;
 	AnimTime = 0.f;
@@ -1021,13 +608,7 @@ void ABBShooter::UpdateShot(float Dt)
 		if (AnimTime > ShotEndAt)
 		{
 			AnimTime = -1.f;
-			if (bMocap)
-			{
-				if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
-				{
-					AI->StopAction(0.35f);
-				}
-			}
+			CharacterAnim->StopShot();
 		}
 	}
 
@@ -1299,7 +880,7 @@ void ABBShooter::UpdatePose(float Dt)
 	const FVector Fwd = X.GetUnitAxis(EAxis::X);
 	const FVector WorldUp = X.GetUnitAxis(EAxis::Z);
 
-	if (bBallHeld && Ball && !bMocap)
+	if (bBallHeld && Ball && !CharacterAnim->HasMocap())
 	{
 		const FVector BallW = W(BallLocal);
 		if (Source != 2 || BlendAlpha <= 0.f)
@@ -1371,10 +952,7 @@ void ABBShooter::UpdatePose(float Dt)
 	BB::PlaceSegment(Parts[P_Neck], W(Neck - (Neck - Pelvis).GetSafeNormal() * 3.f), W(HeadC), 5.f, 5.f, Fwd);
 	BB::PlaceSphere(Parts[P_Head], W(HeadC), 11.f);
 
-	if (bSkeletal)
-	{
-		UpdateSkeletal(Dt, P, WristOut, ElbowOut);
-	}
+	CharacterAnim->UpdateBody(Dt, MakeAnimInput(P.FootLift), WristOut, ElbowOut);
 }
 
 void ABBShooter::UpdateCamera()
