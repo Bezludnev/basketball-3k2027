@@ -7,6 +7,8 @@
 class ABBBall;
 class ABBHoop;
 class UCameraComponent;
+class USkeletalMeshComponent;
+class UAnimSequence;
 class UStaticMeshComponent;
 
 enum class EBBShotState : uint8
@@ -40,6 +42,14 @@ struct FBBPose
 	float LOnBall = 1.f;    // 1 = guide hand on the ball, 0 = free (LWrist)
 
 	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
+};
+
+/** A span of a dribble clip where a hand is on the ball: catch (hand at its top) -> release (hand at its lowest). */
+struct FBBContact
+{
+	float Start = 0.f;
+	float End = 0.f;
+	int32 Hand = 1; // 0 = left, 1 = right
 };
 
 /**
@@ -93,6 +103,14 @@ protected:
 	/** Backspin off the fingertips, deg/s (~1.7 rev/s). */
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float BackspinDegPerSec = 600.f;
+
+	/** Use the UE5 mannequin (Content/Characters/Mannequins) with animations instead of the primitive figure. */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	bool bUseSkeletalCharacter = true;
+
+	/** Root speed of the jog animation, cm/s (play rate is scaled to the actual speed). */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	float JogAnimSpeed = 380.f;
 
 	/** Cross-fade time between idle / shot / catch poses, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Animation")
@@ -153,6 +171,12 @@ private:
 	void ReleaseBall();
 	void UpdateShot(float Dt);
 	void UpdatePose(float Dt);
+	void SetupSkeletal();
+	void SetupMocap();
+	void UpdateMocap(float Dt);
+	FVector PalmWorld(int32 Hand) const;
+	FVector ShotHoldBallWorld() const;
+	void UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2]);
 	FBBPose ShotPose(float T) const;
 	FBBPose IdlePose() const;
 	void UpdateCamera();
@@ -167,6 +191,41 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<USkeletalMeshComponent> Body;
+
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> AnimIdle;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequence>> AnimJog; // Fwd, Bwd, Left, Right
+
+	bool bSkeletal = false;
+	float ArmIKAlpha = 1.f;
+
+	// Basketball mocap (Content/Mocap/Basketball, imported by Tools/unreal/import_mocap.py)
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> McDribble;
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> McShot;
+	bool bMocap = false;
+	TArray<FBBContact> DribbleContacts;
+	float DribbleClipTime = 0.f;
+	float McShotRelease = 0.5f;   // clip time of the release
+	float McShotStart = 0.f;      // clip time where our shot starts (the clips have a long lead-in)
+	FTransform DribbleFix = FTransform::Identity;
+	FTransform ShotFix = FTransform::Identity;
+	float McShotTime = -1.f;
+	FVector LastContactBall = FVector::ZeroVector;
+	bool bHaveContactBall = false;
+	FVector BallFromWorld = FVector::ZeroVector; // blend start when the ball (re)enters the hands
+	float BallFromAlpha = 1.f;
+	bool bMocapPrevHeld = false;
+
+	// Shot timeline used by UpdateShot (procedural defaults, replaced by the mocap clip)
+	float ShotReleaseAt = 0.56f;
+	float ShotEndAt = 1.5f;
 
 	UPROPERTY()
 	TObjectPtr<ABBBall> Ball;
