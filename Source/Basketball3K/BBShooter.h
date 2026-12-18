@@ -7,6 +7,8 @@
 class ABBBall;
 class ABBHoop;
 class UCameraComponent;
+class USkeletalMeshComponent;
+class UAnimSequence;
 class UStaticMeshComponent;
 
 enum class EBBShotState : uint8
@@ -94,6 +96,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float BackspinDegPerSec = 600.f;
 
+	/** Use the UE5 mannequin (Content/Characters/Mannequins) with animations instead of the primitive figure. */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	bool bUseSkeletalCharacter = true;
+
+	/** Root speed of the jog animation, cm/s (play rate is scaled to the actual speed). */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	float JogAnimSpeed = 380.f;
+
 	/** Cross-fade time between idle / shot / catch poses, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Animation")
 	float PoseBlendTime = 0.2f;
@@ -153,6 +163,8 @@ private:
 	void ReleaseBall();
 	void UpdateShot(float Dt);
 	void UpdatePose(float Dt);
+	void SetupSkeletal();
+	void UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2]);
 	FBBPose ShotPose(float T) const;
 	FBBPose IdlePose() const;
 	void UpdateCamera();
@@ -167,6 +179,18 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<USkeletalMeshComponent> Body;
+
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> AnimIdle;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UAnimSequence>> AnimJog; // Fwd, Bwd, Left, Right
+
+	bool bSkeletal = false;
+	float ArmIKAlpha = 1.f;
 
 	UPROPERTY()
 	TObjectPtr<ABBBall> Ball;

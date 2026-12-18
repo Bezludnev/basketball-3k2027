@@ -1,6 +1,10 @@
 #include "BBShooter.h"
 
 #include "BBBall.h"
+#include "BBAnimInstance.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "BBHoop.h"
 #include "BBUtils.h"
 #include "Camera/CameraComponent.h"
@@ -212,6 +216,13 @@ ABBShooter::ABBShooter()
 	Camera->SetRelativeLocation(FVector(-560.f, 240.f, 250.f)); // far enough to see the whole body and the dribble
 	Camera->SetFieldOfView(70.f);
 	Camera->bUsePawnControlRotation = false;
+
+	// UE5 mannequin faces +Y: rotate so it faces the actor's +X (towards the hoop)
+	Body = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Body"));
+	Body->SetupAttachment(Root);
+	Body->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetVisibility(false);
 }
 
 void ABBShooter::BeginPlay()
@@ -219,6 +230,7 @@ void ABBShooter::BeginPlay()
 	Super::BeginPlay();
 
 	BuildBody();
+	SetupSkeletal();
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -259,6 +271,75 @@ void ABBShooter::BuildBody()
 	Make(P_ShinR, BB::Cylinder(), Skin);
 	Make(P_FootL, BB::Cube(), Shoes);
 	Make(P_FootR, BB::Cube(), Shoes);
+}
+
+void ABBShooter::SetupSkeletal()
+{
+	bSkeletal = false;
+	if (!bUseSkeletalCharacter)
+	{
+		return;
+	}
+	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	auto Anim = [](const TCHAR* Path) { return LoadObject<UAnimSequence>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet); };
+	AnimIdle = Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+	AnimJog = {
+		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Fwd.MF_Unarmed_Jog_Fwd")),
+		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Bwd.MF_Unarmed_Jog_Bwd")),
+		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Left.MF_Unarmed_Jog_Left")),
+		Anim(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Right.MF_Unarmed_Jog_Right")) };
+	if (!Mesh || !AnimIdle)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mannequin not found in Content/Characters/Mannequins, using the primitive figure"));
+		return;
+	}
+
+	Body->SetSkeletalMesh(Mesh);
+	Body->SetAnimInstanceClass(UBBAnimInstance::StaticClass());
+	Body->SetVisibility(true);
+	for (UStaticMeshComponent* Part : Parts)
+	{
+		Part->SetVisibility(false);
+	}
+	bSkeletal = true;
+	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Using the skeletal mannequin"));
+}
+
+void ABBShooter::UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2])
+{
+	UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance());
+	if (!AI)
+	{
+		return;
+	}
+
+	// Body goes up with the jump; legs/torso come from the animations
+	Body->SetRelativeLocation(FVector(0.f, 0.f, P.FootLift));
+
+	// Locomotion: idle <-> jog in the dominant direction, play rate matched to the speed
+	const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
+	const float Speed = LocalVel.Size2D();
+	const float K = FMath::Clamp(Speed / FMath::Max(JogAnimSpeed * 0.6f, 1.f), 0.f, 1.f);
+	int32 Dir = 0;
+	if (FMath::Abs(LocalVel.X) >= FMath::Abs(LocalVel.Y))
+	{
+		Dir = LocalVel.X >= 0.f ? 0 : 1;
+	}
+	else
+	{
+		Dir = LocalVel.Y < 0.f ? 2 : 3;
+	}
+	UAnimSequence* Jog = AnimJog.IsValidIndex(Dir) ? AnimJog[Dir].Get() : nullptr;
+	const float Rate = Speed > 10.f ? FMath::Clamp(Speed / FMath::Max(JogAnimSpeed, 1.f), 0.6f, 1.5f) : 1.f;
+	AI->SetBase(AnimIdle, Jog, Jog ? K : 0.f, Rate);
+
+	// Arms: IK to the procedural hands (ball handling) while we have the ball or shoot
+	const float Target = (bBallHeld || AnimTime >= 0.f) ? 1.f : 0.f;
+	ArmIKAlpha = FMath::FInterpTo(ArmIKAlpha, Target, Dt, 8.f);
+	const FTransform ToCS = Body->GetRelativeTransform();
+	AI->SetArmIK(ArmIKAlpha,
+		ToCS.InverseTransformPosition(WristLocal[0]), ToCS.InverseTransformPosition(ElbowLocal[0]),
+		ToCS.InverseTransformPosition(WristLocal[1]), ToCS.InverseTransformPosition(ElbowLocal[1]));
 }
 
 bool ABBShooter::ResolveWorldRefs()
@@ -860,6 +941,7 @@ void ABBShooter::UpdatePose(float Dt)
 		PrevBallWorld = BallW;
 	}
 
+	FVector WristOut[2], ElbowOut[2];
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		const float S = Side == 0 ? -1.f : 1.f; // left = -Y
@@ -873,6 +955,8 @@ void ABBShooter::UpdatePose(float Dt)
 		const FVector Pole = Lean(FMath::Lerp(ShotPole, DribblePole, P.Dribble), P.Lean);
 		FVector Wrist;
 		const FVector Elbow = SolveTwoBone(Shoulder, WristTarget, Pole, UpperArmLen, ForeArmLen, Wrist);
+		WristOut[Side] = WristTarget;
+		ElbowOut[Side] = Elbow + (Elbow - (Shoulder + WristTarget) * 0.5f) * 2.f; // pole target pushed out past the elbow
 
 		const FVector HandDir = Lean(bRight ? RDir : LDir, P.Lean);
 		const FVector PalmN = Lean(bRight ? RPalm : LPalm, P.Lean);
@@ -904,6 +988,11 @@ void ABBShooter::UpdatePose(float Dt)
 	BB::PlaceSegment(Parts[P_Torso], W(Pelvis), W(Neck), 12.f, 19.f, Fwd);
 	BB::PlaceSegment(Parts[P_Neck], W(Neck - (Neck - Pelvis).GetSafeNormal() * 3.f), W(HeadC), 5.f, 5.f, Fwd);
 	BB::PlaceSphere(Parts[P_Head], W(HeadC), 11.f);
+
+	if (bSkeletal)
+	{
+		UpdateSkeletal(Dt, P, WristOut, ElbowOut);
+	}
 }
 
 void ABBShooter::UpdateCamera()
