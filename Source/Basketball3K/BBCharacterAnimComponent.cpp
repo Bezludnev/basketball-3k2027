@@ -47,7 +47,7 @@ void UBBCharacterAnimComponent::SetupMocap()
 	McShot = MoveSet->Shot.LoadSynchronous();
 	if (!McDribble || !McShot)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mocap clips not found (%s, %s; run Tools/unreal/import_mocap.py), using procedural arms"),
+		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mocap clips not found (%s, %s; run Tools/unreal/retarget_mocap.py), using procedural arms"),
 			*MoveSet->Dribble.ToString(), *MoveSet->Shot.ToString());
 		return;
 	}

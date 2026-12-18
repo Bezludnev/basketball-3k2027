@@ -8,7 +8,7 @@ Run from the command line (editor closed or open):
 Then play with it:
   UnrealEditor.exe "<repo>\\Basketball3K.uproject" -game -MoveSet=/Game/Mocap/MoveSets/DA_MoveSet_CMU
 
-Arguments (anything left out keeps the UBBMoveSet default: mannequin + mocap pack 09):
+Arguments (anything left out keeps the UBBMoveSet default: mannequin + CMU 06_06 / 124_05):
   --name        asset name suffix -> /Game/Mocap/MoveSets/DA_MoveSet_<name>
   --dribble     looping dribble clip
   --shot        jump shot clip

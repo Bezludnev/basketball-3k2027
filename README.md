@@ -46,7 +46,6 @@
 | `BBHUD` | счёт, точки попыток, шкала силы, сообщения SWISH / SCORE / MISS / AIRBALL |
 | `Tools/blender/make_models.py` | генерирует модели кольца с сеткой и мяча в Blender (`blender -b -P make_models.py`) |
 | `Content/Python/init_unreal.py` | автоимпорт FBX при старте редактора |
-| `Tools/unreal/import_mocap.py` | импорт mocap-пака 09 (скелет Manny) в `/Game/Mocap/Basketball` |
 | `Tools/unreal/create_moveset.py` | создаёт `DA_MoveSet_<name>` из выбранных клипов (`--name CMU --dribble ... --shot ...`) |
 
 Физика броска: скорость считается по баллистике так, чтобы мяч прошёл через центр кольца под углом вылета 55°, затем ошибка тайминга превращается в ошибку скорости (±0.6% в зелёной зоне), плюс небольшой случайный разброс по направлению. Дальше всё решает физика: отскоки от дужки и щита честные.

@@ -8,14 +8,14 @@ class UAnimSequence;
 class USkeletalMesh;
 
 /**
- * Which animations the player uses and how they are timed. Swapping the move set (pack 09, CMU, Mixamo...)
+ * Which animations the player uses and how they are timed. Swapping the move set (CMU, Mixamo...)
  * changes the animations without touching code or recompiling.
  *
  * Where it comes from (first found wins):
  *   1. -MoveSet=/Game/Path/DA_Name on the command line
  *   2. ABBShooter::MoveSetAsset
- *   3. the defaults of this class (the free mannequin + mocap pack 09, see the .cpp)
- * Create assets with Tools/unreal/create_movesets.py or in the editor (Miscellaneous > Data Asset > BBMoveSet).
+ *   3. the defaults of this class (the free mannequin + CMU mocap, see the .cpp)
+ * Create assets with Tools/unreal/create_moveset.py or in the editor (Miscellaneous > Data Asset > BBMoveSet).
  */
 UCLASS(BlueprintType)
 class BASKETBALL3K_API UBBMoveSet : public UPrimaryDataAsset

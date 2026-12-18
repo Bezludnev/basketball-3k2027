@@ -8,7 +8,8 @@
 
 UBBMoveSet::UBBMoveSet()
 {
-	// Defaults: UE5 mannequin from the engine templates + "Free mocap pack 09: Basketball" (Tools/unreal/import_mocap.py).
+	// Defaults: UE5 mannequin from the engine templates + CMU mocap retargeted onto it (Tools/unreal/retarget_mocap.py).
+	// Dribble 06_06: one hand, steady ~0.78 s rhythm, body nearly in place. Shot 124_05: jump shot.
 	// Third-party content is git-ignored, so these are soft paths: missing assets just disable the feature that needs them.
 	Mesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")));
 	Idle = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle")));
@@ -16,8 +17,8 @@ UBBMoveSet::UBBMoveSet()
 	JogBwd = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Bwd.MF_Unarmed_Jog_Bwd")));
 	JogLeft = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Left.MF_Unarmed_Jog_Left")));
 	JogRight = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Right.MF_Unarmed_Jog_Right")));
-	Dribble = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Mocap/Basketball/MC_Stationary_Dribble.MC_Stationary_Dribble")));
-	Shot = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Mocap/Basketball/MC_Mid_Range_Jump_Shot.MC_Mid_Range_Jump_Shot")));
+	Dribble = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Mocap/CMU/CMU_06_06.CMU_06_06")));
+	Shot = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Mocap/CMU/CMU_124_05.CMU_124_05")));
 }
 
 const UBBMoveSet* UBBMoveSet::Resolve(const TSoftObjectPtr<UBBMoveSet>& Preferred)
