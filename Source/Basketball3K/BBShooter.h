@@ -6,9 +6,11 @@
 
 class ABBBall;
 class ABBHoop;
+class UBBCharacterAnimComponent;
+class UBBMoveSet;
+struct FBBAnimFrameInput;
 class UCameraComponent;
 class USkeletalMeshComponent;
-class UAnimSequence;
 class UStaticMeshComponent;
 
 enum class EBBShotState : uint8
@@ -44,16 +46,9 @@ struct FBBPose
 	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
 };
 
-/** A span of a dribble clip where a hand is on the ball: catch (hand at its top) -> release (hand at its lowest). */
-struct FBBContact
-{
-	float Start = 0.f;
-	float End = 0.f;
-	int32 Hand = 1; // 0 = left, 1 = right
-};
-
 /**
- * Player: a procedurally animated figure built from primitives (two-bone IK for arms and legs).
+ * Player: input, movement, dribble/shot rules and the procedural figure built from primitives (fallback when the
+ * mannequin is not imported). The skeletal character and the mocap live in UBBCharacterAnimComponent.
  * Xbox gamepad: left stick = move (dribbling), right stick flick left/right = crossover,
  * X (or A) = shoot (timing on the power meter), Menu = restart.
  * Keyboard fallback: WASD = move, Q = crossover, SPACE = shoot, R = restart.
@@ -108,9 +103,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Character")
 	bool bUseSkeletalCharacter = true;
 
-	/** Root speed of the jog animation, cm/s (play rate is scaled to the actual speed). */
+	/** Animations to use. Empty = the defaults of UBBMoveSet. -MoveSet=/Game/... on the command line overrides it. */
 	UPROPERTY(EditAnywhere, Category = "Character")
-	float JogAnimSpeed = 380.f;
+	TSoftObjectPtr<UBBMoveSet> MoveSetAsset;
 
 	/** Cross-fade time between idle / shot / catch poses, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Animation")
@@ -172,11 +167,7 @@ private:
 	void UpdateShot(float Dt);
 	void UpdatePose(float Dt);
 	void SetupSkeletal();
-	void SetupMocap();
-	void UpdateMocap(float Dt);
-	FVector PalmWorld(int32 Hand) const;
-	FVector ShotHoldBallWorld() const;
-	void UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2]);
+	FBBAnimFrameInput MakeAnimInput(float JumpLift) const;
 	FBBPose ShotPose(float T) const;
 	FBBPose IdlePose() const;
 	void UpdateCamera();
@@ -195,33 +186,8 @@ private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USkeletalMeshComponent> Body;
 
-	UPROPERTY()
-	TObjectPtr<UAnimSequence> AnimIdle;
-
-	UPROPERTY()
-	TArray<TObjectPtr<UAnimSequence>> AnimJog; // Fwd, Bwd, Left, Right
-
-	bool bSkeletal = false;
-	float ArmIKAlpha = 1.f;
-
-	// Basketball mocap (Content/Mocap/Basketball, imported by Tools/unreal/import_mocap.py)
-	UPROPERTY()
-	TObjectPtr<UAnimSequence> McDribble;
-	UPROPERTY()
-	TObjectPtr<UAnimSequence> McShot;
-	bool bMocap = false;
-	TArray<FBBContact> DribbleContacts;
-	float DribbleClipTime = 0.f;
-	float McShotRelease = 0.5f;   // clip time of the release
-	float McShotStart = 0.f;      // clip time where our shot starts (the clips have a long lead-in)
-	FTransform DribbleFix = FTransform::Identity;
-	FTransform ShotFix = FTransform::Identity;
-	float McShotTime = -1.f;
-	FVector LastContactBall = FVector::ZeroVector;
-	bool bHaveContactBall = false;
-	FVector BallFromWorld = FVector::ZeroVector; // blend start when the ball (re)enters the hands
-	float BallFromAlpha = 1.f;
-	bool bMocapPrevHeld = false;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UBBCharacterAnimComponent> CharacterAnim;
 
 	// Shot timeline used by UpdateShot (procedural defaults, replaced by the mocap clip)
 	float ShotReleaseAt = 0.56f;
