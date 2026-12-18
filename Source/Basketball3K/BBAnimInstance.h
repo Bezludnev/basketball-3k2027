@@ -28,10 +28,21 @@ struct FBBAnimProxy : public FAnimInstanceProxy
 	float ActionTime = 0.f, ActionWeight = 0.f;
 	bool bLockRootXY = true;
 
+	// Upper body layer (spine_01 and its children), time driven by the game (ball sync)
+	UAnimSequence* Upper = nullptr;
+	float UpperTime = 0.f, UpperWeight = 0.f;
+	TArray<uint8> UpperMask; // per compact bone
+	int32 UpperMaskBones = -1;
+
 	// Arm IK (component space), index 0 = left, 1 = right
 	float ArmIKAlpha = 0.f;
 	FVector WristTargetCS[2];
 	FVector ElbowTargetCS[2];
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Upper;
+	float UpperTime = 0.f;
+	float UpperWeight = 0.f;
 };
 
 UCLASS(Transient, NotBlueprintable)
@@ -44,6 +55,9 @@ public:
 	void SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB, float PlayRate = 1.f);
 	void PlayAction(UAnimSequence* Seq, float BlendIn = 0.15f, float BlendOut = 0.25f, float PlayRate = 1.f);
 	void StopAction(float BlendOut = 0.2f);
+
+	/** Upper body (spine_01 branch) from Seq at an explicit time, blended over the base by Weight. */
+	void SetUpper(UAnimSequence* Seq, float Time, float Weight);
 
 	/** Two-bone IK for both arms in component space (wrist = hand bone origin). Alpha 0 = pure animation. */
 	void SetArmIK(float Alpha, const FVector& WristL, const FVector& ElbowL, const FVector& WristR, const FVector& ElbowR);
@@ -84,4 +98,9 @@ private:
 	float ArmIKAlpha = 0.f;
 	FVector WristTargetCS[2];
 	FVector ElbowTargetCS[2];
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Upper;
+	float UpperTime = 0.f;
+	float UpperWeight = 0.f;
 };

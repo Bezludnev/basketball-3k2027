@@ -44,6 +44,14 @@ struct FBBPose
 	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
 };
 
+/** A span of a dribble clip where a hand is on the ball: catch (hand at its top) -> release (hand at its lowest). */
+struct FBBContact
+{
+	float Start = 0.f;
+	float End = 0.f;
+	int32 Hand = 1; // 0 = left, 1 = right
+};
+
 /**
  * Player: a procedurally animated figure built from primitives (two-bone IK for arms and legs).
  * Xbox gamepad: left stick = move (dribbling), right stick flick left/right = crossover,
@@ -164,6 +172,10 @@ private:
 	void UpdateShot(float Dt);
 	void UpdatePose(float Dt);
 	void SetupSkeletal();
+	void SetupMocap();
+	void UpdateMocap(float Dt);
+	FVector PalmWorld(int32 Hand) const;
+	FVector ShotHoldBallWorld() const;
 	void UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&WristLocal)[2], const FVector (&ElbowLocal)[2]);
 	FBBPose ShotPose(float T) const;
 	FBBPose IdlePose() const;
@@ -191,6 +203,26 @@ private:
 
 	bool bSkeletal = false;
 	float ArmIKAlpha = 1.f;
+
+	// Basketball mocap (Content/Mocap/Basketball, imported by Tools/unreal/import_mocap.py)
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> McDribble;
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> McShot;
+	bool bMocap = false;
+	TArray<FBBContact> DribbleContacts;
+	float DribbleClipTime = 0.f;
+	float McShotRelease = 0.5f;   // clip time of the release
+	float McShotTime = -1.f;
+	FVector LastContactBall = FVector::ZeroVector;
+	bool bHaveContactBall = false;
+	FVector BallFromWorld = FVector::ZeroVector; // blend start when the ball (re)enters the hands
+	float BallFromAlpha = 1.f;
+	bool bMocapPrevHeld = false;
+
+	// Shot timeline used by UpdateShot (procedural defaults, replaced by the mocap clip)
+	float ShotReleaseAt = 0.56f;
+	float ShotEndAt = 1.5f;
 
 	UPROPERTY()
 	TObjectPtr<ABBBall> Ball;

@@ -64,6 +64,13 @@ void UBBAnimInstance::SetArmIK(float Alpha, const FVector& WristL, const FVector
 	ElbowTargetCS[1] = ElbowR;
 }
 
+void UBBAnimInstance::SetUpper(UAnimSequence* Seq, float Time, float Weight)
+{
+	Upper = Seq;
+	UpperTime = Time;
+	UpperWeight = Seq ? FMath::Clamp(Weight, 0.f, 1.f) : 0.f;
+}
+
 float UBBAnimInstance::GetActionLength() const
 {
 	return SeqLength(Action);
@@ -116,6 +123,9 @@ void FBBAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 	ActionTime = FMath::Min(I->ActionTime, SeqLength(I->Action));
 	ActionWeight = FMath::SmoothStep(0.f, 1.f, I->ActionWeight);
 	ArmIKAlpha = I->ArmIKAlpha;
+	Upper = I->Upper;
+	UpperTime = I->Upper ? FMath::Fmod(FMath::Max(I->UpperTime, 0.f), SeqLength(I->Upper)) : 0.f;
+	UpperWeight = I->UpperWeight;
 	for (int32 i = 0; i < 2; ++i)
 	{
 		WristTargetCS[i] = I->WristTargetCS[i];
@@ -139,6 +149,38 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		SamplePose(BaseB, BaseTimeB, PoseB);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseB), FAnimationPoseData(PoseA), BaseBlend, OutData);
+	}
+
+	if (Upper && UpperWeight > 0.f)
+	{
+		const FBoneContainer& BC = Output.Pose.GetBoneContainer();
+		const int32 NumBones = Output.Pose.GetNumBones();
+		if (UpperMaskBones != NumBones)
+		{
+			// Mark spine_01 and every bone below it (arms, head) as "upper body"
+			UpperMask.Init(0, NumBones);
+			const int32 SpineMesh = BC.GetPoseBoneIndexForBoneName(TEXT("spine_01"));
+			const FCompactPoseBoneIndex Spine = SpineMesh != INDEX_NONE ? BC.MakeCompactPoseIndex(FMeshPoseBoneIndex(SpineMesh)) : FCompactPoseBoneIndex(INDEX_NONE);
+			if (Spine.IsValid())
+			{
+				for (FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
+				{
+					const FCompactPoseBoneIndex Parent = B.GetInt() == 0 ? FCompactPoseBoneIndex(INDEX_NONE) : BC.GetParentBoneIndex(B);
+					UpperMask[B.GetInt()] = (B == Spine) || (Parent.IsValid() && UpperMask[Parent.GetInt()]);
+				}
+			}
+			UpperMaskBones = NumBones;
+		}
+
+		FPoseContext PoseUp(Output);
+		SamplePose(Upper, UpperTime, PoseUp);
+		for (FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
+		{
+			if (UpperMask[B.GetInt()])
+			{
+				Output.Pose[B].BlendWith(PoseUp.Pose[B], UpperWeight);
+			}
+		}
 	}
 
 	if (Action && ActionWeight > 0.f)
@@ -179,7 +221,7 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 			{
 				const int32 MeshIdx = BC.GetPoseBoneIndexForBoneName(Bones[Side][b]);
 				Idx[b] = MeshIdx != INDEX_NONE ? BC.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIdx)) : FCompactPoseBoneIndex(INDEX_NONE);
-				bValid &= Idx[b] != INDEX_NONE;
+				bValid &= Idx[b].IsValid();
 			}
 			if (!bValid)
 			{
