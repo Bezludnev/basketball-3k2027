@@ -14,9 +14,9 @@ namespace
 	// Body parts (index into Parts)
 	enum EPart : int32
 	{
-		P_Torso, P_Head, P_Hips,
-		P_UpperArmL, P_UpperArmR, P_ForeArmL, P_ForeArmR, P_HandL, P_HandR,
-		P_ThighL, P_ThighR, P_ShinL, P_ShinR, P_FootL, P_FootR,
+		P_Torso, P_Head, P_Neck, P_Hips,
+		P_ShoulderL, P_ShoulderR, P_UpperArmL, P_UpperArmR, P_ElbowL, P_ElbowR, P_ForeArmL, P_ForeArmR, P_HandL, P_HandR,
+		P_ThighL, P_ThighR, P_KneeL, P_KneeR, P_ShinL, P_ShinR, P_FootL, P_FootR,
 		P_PartCount
 	};
 
@@ -24,39 +24,85 @@ namespace
 	constexpr float PelvisHeight = 95.f;
 	constexpr float UpperArmLen = 30.f, ForeArmLen = 28.f;
 	constexpr float ThighLen = 47.f, ShinLen = 46.f;
+	constexpr float HandLen = 17.f, HandThick = 2.5f, PalmCenter = 8.f;
 
-	// Animation timeline, seconds
-	constexpr float ReleaseTime = 0.42f;
-	constexpr float AnimEnd = 1.15f;
+	// Shot timeline, seconds (one-motion jump shot, right-handed):
+	// 0.00 hold -> 0.16 dip -> 0.38 set point above the forehead -> 0.45 take-off
+	// -> 0.56 release just before the apex (0.60) -> wrist flick / gooseneck -> 0.76 landing -> 1.50 rest
+	constexpr float ReleaseTime = 0.56f;
+	constexpr float AnimEnd = 1.5f;
 
-	// Ball positions relative to the pelvis
-	const FVector BallHold(32.f, 0.f, 8.f);
-	const FVector BallSet(16.f, 0.f, 42.f);      // in front of the face
-	const FVector BallRelease(20.f, 0.f, 101.f); // arms extended overhead
-	const FVector HandRest(4.f, 24.f, -12.f);    // arms down (Y mirrored for left)
+	const FVector HandRest(4.f, 24.f, -12.f);    // wrist with arms down (Y mirrored for left)
+	const FVector HoldWrist(24.f, 14.5f, 6.f);   // right wrist holding the ball at the waist
 
 	const FLinearColor Jersey(0.1f, 0.25f, 0.75f);
 	const FLinearColor Shorts(0.08f, 0.15f, 0.45f);
 	const FLinearColor Skin(0.62f, 0.42f, 0.3f);
 	const FLinearColor Shoes(0.08f, 0.08f, 0.08f);
 
-	float Ease(float A, float B, float Alpha) { return FMath::InterpEaseInOut(A, B, FMath::Clamp(Alpha, 0.f, 1.f), 2.f); }
-	FVector Ease(const FVector& A, const FVector& B, float Alpha) { return FMath::InterpEaseInOut(A, B, FMath::Clamp(Alpha, 0.f, 1.f), 2.f); }
-
-	// Piecewise eased curve through (time, value) keys.
-	float Track(const TArray<FVector2D>& Keys, float T)
+	struct FKey
 	{
-		if (T <= Keys[0].X) return float(Keys[0].Y);
-		for (int32 i = 1; i < Keys.Num(); ++i)
+		float T;
+		FVector V;
+		FKey(float InT, float S) : T(InT), V(S, 0.f, 0.f) {}
+		FKey(float InT, const FVector& InV) : T(InT), V(InV) {}
+	};
+
+	// Monotone cubic Hermite spline through the keys: C1-smooth (no velocity jumps at keys, unlike
+	// chained ease-in/out segments which stop at every key) and no overshoot past a key value.
+	FVector Spline(const TArray<FKey>& K, float T)
+	{
+		const int32 N = K.Num();
+		if (T <= K[0].T) return K[0].V;
+		if (T >= K[N - 1].T) return K[N - 1].V;
+
+		auto Tangent = [&K, N](int32 j)
 		{
-			if (T <= Keys[i].X)
+			FVector M = FVector::ZeroVector;
+			if (j <= 0 || j >= N - 1) return M;
+			const FVector D0 = (K[j].V - K[j - 1].V) / (K[j].T - K[j - 1].T);
+			const FVector D1 = (K[j + 1].V - K[j].V) / (K[j + 1].T - K[j].T);
+			for (int32 c = 0; c < 3; ++c)
 			{
-				const float Span = FMath::Max(float(Keys[i].X - Keys[i - 1].X), KINDA_SMALL_NUMBER);
-				const float Alpha = (T - float(Keys[i - 1].X)) / Span;
-				return Ease(float(Keys[i - 1].Y), float(Keys[i].Y), Alpha);
+				if (D0[c] * D1[c] > 0.f)
+				{
+					const double Limit = 3.0 * FMath::Min(FMath::Abs(D0[c]), FMath::Abs(D1[c]));
+					M[c] = FMath::Sign(D0[c]) * FMath::Min(FMath::Abs(0.5 * (D0[c] + D1[c])), Limit);
+				}
 			}
-		}
-		return float(Keys.Last().Y);
+			return M;
+		};
+
+		int32 i = 1;
+		while (T > K[i].T) ++i;
+		const float H = K[i].T - K[i - 1].T;
+		const float U = (T - K[i - 1].T) / H, U2 = U * U, U3 = U2 * U;
+		return (2.f * U3 - 3.f * U2 + 1.f) * K[i - 1].V + (U3 - 2.f * U2 + U) * H * Tangent(i - 1)
+			+ (-2.f * U3 + 3.f * U2) * K[i].V + (U3 - U2) * H * Tangent(i);
+	}
+	float SplineF(const TArray<FKey>& K, float T) { return float(Spline(K, T).X); }
+
+	// Finger direction and palm normal of a hand. PalmSide = palm normal at Roll 0.
+	void HandFrame(float AngleDeg, const FVector& PalmSide, float Roll, FVector& OutDir, FVector& OutPalm)
+	{
+		const float A = FMath::DegreesToRadians(AngleDeg);
+		OutDir = FVector(FMath::Cos(A), 0.f, FMath::Sin(A));
+		const FVector InPlane(FMath::Sin(A), 0.f, -FMath::Cos(A)); // palm up when the fingers point back
+		OutPalm = FMath::Lerp(PalmSide, InPlane, Roll).GetSafeNormal();
+	}
+
+	// Ball center for a hand: resting on the palm.
+	FVector BallOnHand(const FVector& Wrist, const FVector& Dir, const FVector& Palm)
+	{
+		return Wrist + Dir * PalmCenter + Palm * (BBBallDims::Radius + HandThick);
+	}
+
+	// Forward lean around the pelvis (positive = top goes towards the hoop).
+	FVector Lean(const FVector& RelToPelvis, float Deg)
+	{
+		float S, C;
+		FMath::SinCos(&S, &C, FMath::DegreesToRadians(Deg));
+		return FVector(RelToPelvis.X * C + RelToPelvis.Z * S, RelToPelvis.Y, -RelToPelvis.X * S + RelToPelvis.Z * C);
 	}
 
 	// Analytic two-bone IK. Returns the middle joint, writes the (reach-clamped) end point.
@@ -77,6 +123,22 @@ namespace
 		}
 		return RootP + Dir * A + Bend * H;
 	}
+}
+
+FBBPose FBBPose::Blend(const FBBPose& A, const FBBPose& B, float Alpha)
+{
+	FBBPose R;
+	R.Pelvis = FMath::Lerp(A.Pelvis, B.Pelvis, Alpha);
+	R.Lean = FMath::Lerp(A.Lean, B.Lean, Alpha);
+	R.FootLift = FMath::Lerp(A.FootLift, B.FootLift, Alpha);
+	R.HeelLift = FMath::Lerp(A.HeelLift, B.HeelLift, Alpha);
+	R.RWrist = FMath::Lerp(A.RWrist, B.RWrist, Alpha);
+	R.LWrist = FMath::Lerp(A.LWrist, B.LWrist, Alpha);
+	R.RAngle = FMath::Lerp(A.RAngle, B.RAngle, Alpha);
+	R.LAngle = FMath::Lerp(A.LAngle, B.LAngle, Alpha);
+	R.RRoll = FMath::Lerp(A.RRoll, B.RRoll, Alpha);
+	R.LOnBall = FMath::Lerp(A.LOnBall, B.LOnBall, Alpha);
+	return R;
 }
 
 ABBShooter::ABBShooter()
@@ -117,15 +179,23 @@ void ABBShooter::BuildBody()
 	};
 	Make(P_Torso, BB::Cylinder(), Jersey);
 	Make(P_Head, BB::Sphere(), Skin);
+	Make(P_Neck, BB::Cylinder(), Skin);
 	Make(P_Hips, BB::Cylinder(), Shorts);
+	// Sphere joints hide the seams between cylinders -> the figure reads as one smooth body
+	Make(P_ShoulderL, BB::Sphere(), Jersey);
+	Make(P_ShoulderR, BB::Sphere(), Jersey);
 	Make(P_UpperArmL, BB::Cylinder(), Skin);
 	Make(P_UpperArmR, BB::Cylinder(), Skin);
+	Make(P_ElbowL, BB::Sphere(), Skin);
+	Make(P_ElbowR, BB::Sphere(), Skin);
 	Make(P_ForeArmL, BB::Cylinder(), Skin);
 	Make(P_ForeArmR, BB::Cylinder(), Skin);
-	Make(P_HandL, BB::Sphere(), Skin);
+	Make(P_HandL, BB::Sphere(), Skin);   // stretched into a flat ellipsoid palm
 	Make(P_HandR, BB::Sphere(), Skin);
 	Make(P_ThighL, BB::Cylinder(), Shorts);
 	Make(P_ThighR, BB::Cylinder(), Shorts);
+	Make(P_KneeL, BB::Sphere(), Skin);
+	Make(P_KneeR, BB::Sphere(), Skin);
 	Make(P_ShinL, BB::Cylinder(), Skin);
 	Make(P_ShinR, BB::Cylinder(), Skin);
 	Make(P_FootL, BB::Cube(), Shoes);
@@ -192,7 +262,7 @@ void ABBShooter::Tick(float DeltaSeconds)
 
 	HandleInput();
 	UpdateShot(DeltaSeconds);
-	UpdatePose();
+	UpdatePose(DeltaSeconds);
 	UpdateCamera();
 }
 
@@ -263,7 +333,7 @@ void ABBShooter::ReleaseBall()
 	DirH = DirH.RotateAngleAxis(FMath::FRandRange(-RandomYawErrorDeg, RandomYawErrorDeg), FVector::UpVector);
 
 	const FVector Velocity = (DirH * FMath::Cos(Theta) + FVector::UpVector * FMath::Sin(Theta)) * Speed * SpeedFactor;
-	const FVector Backspin = FVector::CrossProduct(DirH, FVector::UpVector) * 360.f;
+	const FVector Backspin = FVector::CrossProduct(DirH, FVector::UpVector) * BackspinDegPerSec;
 
 	Ball->Launch(Velocity, Backspin);
 
@@ -359,98 +429,162 @@ void ABBShooter::ResetGame()
 	MessageWorldTime = -100.f;
 }
 
-void ABBShooter::UpdatePose()
+FBBPose ABBShooter::ShotPose(float T) const
 {
-	// --- 1. Animation curves (local space) ---
-	float PelvisOffset;
-	FVector BallRel = BallHold;           // relative to pelvis
-	FVector HandTargetRel = BallRelease;  // used when the ball is not in the hands
-	bool bHandsOnBall = bBallHeld;
+	// Keys are tuned so the ball never stops between the dip and the release (one fluid motion),
+	// the ball leaves the fingertips just before the apex of the jump, and the wrist snaps into a gooseneck.
+	static const TArray<FKey> PelvisK = {
+		{ 0.f, -2.f }, { 0.16f, -15.f }, { 0.38f, -5.f }, { 0.46f, 5.f }, { 0.60f, 24.f },
+		{ 0.76f, 5.f }, { 0.88f, -10.f }, { 1.15f, -1.f }, { AnimEnd, -2.f } };
+	static const TArray<FKey> FootK = { { 0.f, 0.f }, { 0.45f, 0.f }, { 0.60f, 19.f }, { 0.76f, 0.f } };
+	static const TArray<FKey> HeelK = { { 0.f, 0.f }, { 0.36f, 0.f }, { 0.45f, 8.f }, { 0.60f, 3.f }, { 0.76f, 0.f } };
+	static const TArray<FKey> LeanK = {
+		{ 0.f, 2.f }, { 0.16f, 12.f }, { 0.38f, 5.f }, { 0.56f, -2.f }, { 0.76f, 3.f }, { 0.88f, 9.f }, { 1.2f, 2.f } };
 
-	if (AnimTime >= 0.f)
+	static const TArray<FKey> RWristK = {
+		{ 0.f, HoldWrist },
+		{ 0.16f, FVector(22.f, 15.f, -2.f) },   // dip: ball sinks to the hips with the knees
+		{ 0.38f, FVector(24.f, 10.f, 66.f) },   // set point: ball above the forehead, elbow under the ball
+		{ ReleaseTime, FVector(21.f, 14.f, 95.f) }, // release: arm extending, still accelerating
+		{ 0.64f, FVector(24.f, 14.f, 103.f) },  // follow-through: reach into the rim
+		{ 1.0f, FVector(24.f, 14.f, 100.f) },   // hold the follow-through
+		{ AnimEnd, HandRest } };
+	static const TArray<FKey> RAngleK = {
+		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 150.f }, { 0.50f, 145.f }, // wrist cocked, ball on the palm
+		{ ReleaseTime, 125.f }, { 0.68f, -45.f },                            // ball rolls off the fingertips -> flick -> gooseneck
+		{ 1.0f, -45.f }, { AnimEnd, -90.f } };
+	static const TArray<FKey> RRollK = { { 0.f, 0.f }, { 0.16f, 0.f }, { 0.38f, 1.f }, { 1.0f, 1.f }, { AnimEnd, 0.f } };
+
+	static const TArray<FKey> LAngleK = {
+		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 75.f }, { ReleaseTime, 80.f }, { 0.70f, 60.f }, { 1.0f, 50.f }, { AnimEnd, -90.f } };
+	static const TArray<FKey> LOnBallK = { { 0.f, 1.f }, { 0.48f, 1.f }, { 0.58f, 0.f } }; // guide hand comes off first
+	static const TArray<FKey> LFreeK = {
+		{ 0.f, FVector(HoldWrist.X, -HoldWrist.Y, HoldWrist.Z) },
+		{ 0.48f, FVector(14.f, -8.f, 80.f) },
+		{ 0.62f, FVector(14.f, -18.f, 90.f) },  // guide hand peels off to the side, does not push the ball
+		{ 1.0f, FVector(12.f, -20.f, 86.f) },
+		{ AnimEnd, FVector(HandRest.X, -HandRest.Y, HandRest.Z) } };
+
+	FBBPose P;
+	P.Pelvis = SplineF(PelvisK, T);
+	P.FootLift = SplineF(FootK, T);
+	P.HeelLift = SplineF(HeelK, T);
+	P.Lean = SplineF(LeanK, T);
+	P.RWrist = Spline(RWristK, T);
+	P.RAngle = SplineF(RAngleK, T);
+	P.RRoll = SplineF(RRollK, T);
+	P.LAngle = SplineF(LAngleK, T);
+	P.LOnBall = SplineF(LOnBallK, T);
+	P.LWrist = Spline(LFreeK, T);
+	return P;
+}
+
+FBBPose ABBShooter::IdlePose() const
+{
+	FBBPose P;
+	const float Breath = FMath::Sin(IdleClock * 2.5f);
+	P.Pelvis = -2.f + 1.5f * Breath;
+	P.Lean = 2.f;
+	if (bBallHeld)
 	{
-		const float T = AnimTime;
-		static const TArray<FVector2D> PelvisKeys = {
-			{ 0.f, 0.f }, { 0.24f, -14.f }, { 0.42f, 20.f }, { 0.52f, 24.f }, { 0.72f, 0.f }, { 0.84f, -8.f }, { AnimEnd, 0.f } };
-		PelvisOffset = Track(PelvisKeys, T);
-
-		if (T < 0.24f)
-		{
-			BallRel = Ease(BallHold, BallSet, T / 0.24f);
-		}
-		else
-		{
-			BallRel = Ease(BallSet, BallRelease, (T - 0.24f) / (ReleaseTime - 0.24f));
-		}
-
-		// Follow-through: hold the "gooseneck", then lower the arms
-		const FVector FollowThrough = BallRelease + FVector(8.f, 0.f, -4.f);
-		HandTargetRel = T < 0.8f ? FollowThrough : Ease(FollowThrough, HandRest, (T - 0.8f) / (AnimEnd - 0.8f));
+		P.RWrist = HoldWrist + FVector(0.f, 0.f, FMath::Sin(IdleClock * 2.5f + 0.6f) * 1.5f);
+		P.RAngle = P.LAngle = 20.f;
+		P.RRoll = 0.f;
+		P.LOnBall = 1.f;
 	}
 	else
 	{
-		PelvisOffset = -2.f + 1.5f * FMath::Sin(IdleClock * 2.5f);
-		BallRel = BallHold + FVector(0.f, 0.f, FMath::Sin(IdleClock * 2.5f + 0.6f) * 1.5f);
-		HandTargetRel = HandRest;
+		P.RWrist = HandRest;
+		P.RAngle = P.LAngle = -90.f;
+		P.RRoll = 0.f;
+		P.LOnBall = 0.f;
 	}
+	P.LWrist = FVector(HandRest.X, -HandRest.Y, HandRest.Z);
+	return P;
+}
 
-	// --- 2. Skeleton points (local) ---
-	const FVector Pelvis(0.f, 0.f, PelvisHeight + PelvisOffset);
-	const FVector Neck = Pelvis + FVector(3.f, 0.f, 52.f);
-	const FVector HeadC = Neck + FVector(1.f, 0.f, 17.f);
-	const float FootLift = FMath::Max(0.f, PelvisOffset - 3.f);
-	const FVector BallLocal = Pelvis + BallRel;
-
-	if (bBallHeld && Ball)
+void ABBShooter::UpdatePose(float Dt)
+{
+	// --- 1. Pose from the active source, cross-faded when the source changes ---
+	const int32 Source = AnimTime >= 0.f ? 1 : (bBallHeld ? 2 : 3);
+	if (Source != PoseSource)
 	{
-		Ball->Hold(GetActorTransform().TransformPosition(BallLocal));
+		BlendFrom = PoseSource < 0 ? (Source == 1 ? ShotPose(0.f) : IdlePose()) : LastPose;
+		BlendAlpha = 0.f;
+		PoseSource = Source;
 	}
+	BlendAlpha = FMath::Min(BlendAlpha + Dt / FMath::Max(PoseBlendTime, 0.01f), 1.f);
+
+	const FBBPose Target = Source == 1 ? ShotPose(AnimTime) : IdlePose();
+	const FBBPose P = FBBPose::Blend(BlendFrom, Target, FMath::SmoothStep(0.f, 1.f, BlendAlpha));
+	LastPose = P;
+
+	// --- 2. Hands and ball in the torso frame ---
+	FVector RDir, RPalm, LDir, LPalm;
+	HandFrame(P.RAngle, FVector(0.f, -1.f, 0.f), P.RRoll, RDir, RPalm);
+	HandFrame(P.LAngle, FVector(0.f, 1.f, 0.f), 0.f, LDir, LPalm);
+	const FVector BallT = BallOnHand(P.RWrist, RDir, RPalm);
+	const FVector LOnBall = BallT - LPalm * (BBBallDims::Radius + HandThick) - LDir * PalmCenter;
+	const FVector LWristT = FMath::Lerp(P.LWrist, LOnBall, FMath::Clamp(P.LOnBall, 0.f, 1.f));
+
+	// --- 3. Skeleton points (actor local) ---
+	const FVector Pelvis(0.f, 0.f, PelvisHeight + P.Pelvis);
+	auto Up = [&Pelvis, &P](const FVector& TorsoRel) { return Pelvis + Lean(TorsoRel, P.Lean); };
+	const FVector Neck = Up(FVector(3.f, 0.f, 52.f));
+	const FVector HeadC = Up(FVector(5.f, 0.f, 69.f));
+	const FVector BallLocal = Up(BallT);
 
 	const FTransform& X = GetActorTransform();
 	auto W = [&X](const FVector& L) { return X.TransformPosition(L); };
+	auto WD = [&X](const FVector& L) { return X.TransformVectorNoScale(L); };
 	const FVector Fwd = X.GetUnitAxis(EAxis::X);
-	const FVector Up = X.GetUnitAxis(EAxis::Z);
+	const FVector WorldUp = X.GetUnitAxis(EAxis::Z);
+
+	if (bBallHeld && Ball)
+	{
+		Ball->Hold(W(BallLocal));
+	}
 
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		const float S = Side == 0 ? -1.f : 1.f; // left = -Y
+		const bool bRight = Side == 1;
 
-		// Arm
-		const FVector Shoulder = Pelvis + FVector(3.f, 20.f * S, 48.f);
-		FVector HandTarget;
-		if (bHandsOnBall)
-		{
-			HandTarget = BallLocal + FVector(-4.f, 11.f * S, -2.f);
-		}
-		else if (AnimTime >= 0.f)
-		{
-			HandTarget = Pelvis + HandTargetRel + FVector(0.f, 7.f * S, 0.f);
-		}
-		else
-		{
-			HandTarget = Pelvis + FVector(HandRest.X, HandRest.Y * S, HandRest.Z);
-		}
-		FVector Hand;
-		const FVector Elbow = SolveTwoBone(Shoulder, HandTarget, FVector(-0.2f, 0.6f * S, -1.f), UpperArmLen, ForeArmLen, Hand);
+		// Arm: the shooting elbow stays under the ball and points at the rim, the guide elbow points out
+		const FVector Shoulder = Up(FVector(3.f, 20.f * S, 48.f));
+		const FVector WristTarget = Up(bRight ? P.RWrist : LWristT);
+		const FVector Pole = Lean(bRight ? FVector(0.35f, 0.3f, -1.f) : FVector(-0.1f, -1.f, -0.5f), P.Lean);
+		FVector Wrist;
+		const FVector Elbow = SolveTwoBone(Shoulder, WristTarget, Pole, UpperArmLen, ForeArmLen, Wrist);
 
-		BB::PlaceSegment(Parts[Side == 0 ? P_UpperArmL : P_UpperArmR], W(Shoulder), W(Elbow), 5.5f, 5.5f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_ForeArmL : P_ForeArmR], W(Elbow), W(Hand), 4.5f, 4.5f, Fwd);
-		BB::PlaceSphere(Parts[Side == 0 ? P_HandL : P_HandR], W(Hand), 5.f);
+		const FVector HandDir = Lean(bRight ? RDir : LDir, P.Lean);
+		const FVector PalmN = Lean(bRight ? RPalm : LPalm, P.Lean);
 
-		// Leg (knees bend forward)
+		BB::PlaceSphere(Parts[bRight ? P_ShoulderR : P_ShoulderL], W(Shoulder), 7.f);
+		BB::PlaceSegment(Parts[bRight ? P_UpperArmR : P_UpperArmL], W(Shoulder), W(Elbow), 5.5f, 5.5f, Fwd);
+		BB::PlaceSphere(Parts[bRight ? P_ElbowR : P_ElbowL], W(Elbow), 4.9f);
+		BB::PlaceSegment(Parts[bRight ? P_ForeArmR : P_ForeArmL], W(Elbow), W(Wrist), 4.6f, 3.8f, Fwd);
+		BB::PlaceSegment(Parts[bRight ? P_HandR : P_HandL], W(Wrist - HandDir * 1.5f), W(Wrist + HandDir * HandLen),
+			HandThick, 4.8f, WD(PalmN));
+
+		// Leg (knees bend forward); heels rise before take-off, toes leave the floor last
 		const FVector Hip = Pelvis + FVector(0.f, 11.f * S, -4.f);
-		const FVector Ankle(0.f, 14.f * S, 9.f + FootLift);
+		const FVector Ankle(0.f, 14.f * S, 9.f + P.FootLift + P.HeelLift);
 		FVector AnkleReached;
-		const FVector Knee = SolveTwoBone(Hip, Ankle, FVector(1.f, 0.f, 0.f), ThighLen, ShinLen, AnkleReached);
+		const FVector Knee = SolveTwoBone(Hip, Ankle, FVector(1.f, 0.f, 0.1f), ThighLen, ShinLen, AnkleReached);
+		const FVector Toe(18.f, 14.f * S, 4.f + P.FootLift + (AnkleReached.Z - Ankle.Z));
 
-		BB::PlaceSegment(Parts[Side == 0 ? P_ThighL : P_ThighR], W(Hip), W(Knee), 8.f, 8.f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_ShinL : P_ShinR], W(Knee), W(AnkleReached), 5.5f, 5.5f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_FootL : P_FootR],
-			W(AnkleReached + FVector(-6.f, 0.f, -5.f)), W(AnkleReached + FVector(18.f, 0.f, -5.f)), 4.f, 5.5f, Up);
+		BB::PlaceSegment(Parts[bRight ? P_ThighR : P_ThighL], W(Hip), W(Knee), 8.f, 8.f, Fwd);
+		BB::PlaceSphere(Parts[bRight ? P_KneeR : P_KneeL], W(Knee), 6.2f);
+		BB::PlaceSegment(Parts[bRight ? P_ShinR : P_ShinL], W(Knee), W(AnkleReached), 5.8f, 5.f, Fwd);
+		const FVector Heel = AnkleReached + FVector(-6.f, 0.f, -5.f);
+		const FVector FootUp = FVector::CrossProduct(Toe - Heel, FVector(0.f, 1.f, 0.f)).GetSafeNormal();
+		BB::PlaceSegment(Parts[bRight ? P_FootR : P_FootL], W(Heel), W(Toe), 4.f, 5.5f, FootUp.IsNearlyZero() ? WorldUp : WD(FootUp));
 	}
 
 	BB::PlaceSegment(Parts[P_Hips], W(Pelvis + FVector(0.f, -16.f, -2.f)), W(Pelvis + FVector(0.f, 16.f, -2.f)), 11.f, 11.f, Fwd);
 	BB::PlaceSegment(Parts[P_Torso], W(Pelvis), W(Neck), 12.f, 19.f, Fwd);
+	BB::PlaceSegment(Parts[P_Neck], W(Neck - (Neck - Pelvis).GetSafeNormal() * 3.f), W(HeadC), 5.f, 5.f, Fwd);
 	BB::PlaceSphere(Parts[P_Head], W(HeadC), 11.f);
 }
 

@@ -19,6 +19,26 @@ enum class EBBShotState : uint8
 };
 
 /**
+ * One frame of the procedural body pose. Upper-body values live in the "torso frame":
+ * relative to the pelvis, before the forward lean is applied (X = to the hoop, Y = right, Z = up).
+ */
+struct FBBPose
+{
+	float Pelvis = 0.f;     // pelvis height offset, cm (negative = knees bent)
+	float Lean = 2.f;       // torso forward lean, degrees
+	float FootLift = 0.f;   // both feet off the floor, cm (jump)
+	float HeelLift = 0.f;   // heels up, toes on the floor, cm
+	FVector RWrist = FVector::ZeroVector;  // shooting hand wrist
+	FVector LWrist = FVector::ZeroVector;  // guide hand wrist when it is off the ball
+	float RAngle = 20.f;    // shooting hand finger direction in the X/Z plane, deg (0 = forward, 90 = up, 180 = back)
+	float LAngle = 20.f;
+	float RRoll = 0.f;      // 0 = palm faces the ball from the side, 1 = palm under the ball (set point)
+	float LOnBall = 1.f;    // 1 = guide hand on the ball, 0 = free (LWrist)
+
+	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
+};
+
+/**
  * Player: a procedurally animated figure built from primitives (two-bone IK for arms and legs).
  * SPACE = shoot (timing on the power meter), W/S = closer/farther, R = restart.
  */
@@ -63,6 +83,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float RandomYawErrorDeg = 0.3f;
 
+	/** Backspin off the fingertips, deg/s (~1.7 rev/s). */
+	UPROPERTY(EditAnywhere, Category = "Shot")
+	float BackspinDegPerSec = 600.f;
+
+	/** Cross-fade time between idle / shot / catch poses, seconds. */
+	UPROPERTY(EditAnywhere, Category = "Animation")
+	float PoseBlendTime = 0.2f;
+
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float SweetSpot = 0.8f;
 
@@ -97,7 +125,9 @@ private:
 	void StartShot();
 	void ReleaseBall();
 	void UpdateShot(float Dt);
-	void UpdatePose();
+	void UpdatePose(float Dt);
+	FBBPose ShotPose(float T) const;
+	FBBPose IdlePose() const;
 	void UpdateCamera();
 	void FinishAttempt(bool bWasMade);
 	void ResetGame();
@@ -132,6 +162,12 @@ private:
 	float PrevBallZ = 0.f;
 	bool bMadeThisShot = false;
 	float ResultTimer = 0.f;
+
+	// Pose cross-fade between animation sources (idle with ball / shot / idle without ball)
+	FBBPose LastPose;
+	FBBPose BlendFrom;
+	float BlendAlpha = 1.f;
+	int32 PoseSource = -1;
 
 	FString Message;
 	float MessageWorldTime = -100.f;
