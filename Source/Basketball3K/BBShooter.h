@@ -19,8 +19,34 @@ enum class EBBShotState : uint8
 };
 
 /**
+ * One frame of the procedural body pose. Upper-body values live in the "torso frame":
+ * relative to the pelvis, before the forward lean is applied (X = to the hoop, Y = right, Z = up).
+ */
+struct FBBPose
+{
+	float Pelvis = 0.f;     // pelvis height offset, cm (negative = knees bent)
+	float Lean = 2.f;       // torso forward lean, degrees
+	float FootLift = 0.f;   // both feet off the floor, cm (jump)
+	float HeelLift = 0.f;   // heels up, toes on the floor, cm
+	FVector RWrist = FVector::ZeroVector;  // shooting hand wrist
+	FVector LWrist = FVector::ZeroVector;  // guide hand wrist when it is off the ball
+	float RAngle = 20.f;    // shooting hand finger direction in the X/Z plane, deg (0 = forward, 90 = up, 180 = back)
+	float LAngle = 20.f;
+	float RRoll = 0.f;      // 0 = palm faces the ball from the side, 1 = palm under the ball (set point) / on top (dribble)
+	float LRoll = 0.f;
+	float Sway = 0.f;       // upper body sideways shift, cm (+ = right)
+	float Stance = 0.f;     // extra half-width between the feet, cm
+	float Dribble = 0.f;    // 1 = dribbling arm setup (elbows back and out)
+	float LOnBall = 1.f;    // 1 = guide hand on the ball, 0 = free (LWrist)
+
+	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
+};
+
+/**
  * Player: a procedurally animated figure built from primitives (two-bone IK for arms and legs).
- * SPACE = shoot (timing on the power meter), W/S = closer/farther, R = restart.
+ * Xbox gamepad: left stick = move (dribbling), right stick flick left/right = crossover,
+ * X (or A) = shoot (timing on the power meter), Menu = restart.
+ * Keyboard fallback: WASD = move, Q = crossover, SPACE = shoot, R = restart.
  */
 UCLASS()
 class BASKETBALL3K_API ABBShooter : public APawn
@@ -42,7 +68,8 @@ public:
 	float GetSweetSpot() const { return SweetSpot; }
 	float GetGreenHalfWidth() const { return GreenHalfWidth; }
 	float GetYellowHalfWidth() const { return YellowHalfWidth; }
-	float GetShotDistance() const { return ShotDistance; }
+	float GetShotDistance() const { return CurrentDistance; }
+	bool IsGamepadActive() const { return bGamepadActive; }
 	const FString& GetMessage() const { return Message; }
 	float GetMessageAge() const;
 
@@ -63,6 +90,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float RandomYawErrorDeg = 0.3f;
 
+	/** Backspin off the fingertips, deg/s (~1.7 rev/s). */
+	UPROPERTY(EditAnywhere, Category = "Shot")
+	float BackspinDegPerSec = 600.f;
+
+	/** Cross-fade time between idle / shot / catch poses, seconds. */
+	UPROPERTY(EditAnywhere, Category = "Animation")
+	float PoseBlendTime = 0.2f;
+
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float SweetSpot = 0.8f;
 
@@ -76,28 +111,50 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float MeterSpeed = 1.2f;
 
-	/** Distance from the rim center on the floor, cm. 420 ~ free throw. */
+	/** Start distance from the rim center on the floor, cm. 420 ~ free throw. */
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float ShotDistance = 420.f;
 
-	UPROPERTY(EditAnywhere, Category = "Shot")
-	float MinDistance = 240.f;
+	/** Running speed while dribbling, cm/s. */
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float MoveSpeed = 400.f;
 
-	UPROPERTY(EditAnywhere, Category = "Shot")
-	float MaxDistance = 720.f;
+	/** One bounce standing / at full speed, seconds. */
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float DribblePeriodStand = 0.5f;
 
-	UPROPERTY(EditAnywhere, Category = "Shot")
-	float DistanceStep = 60.f;
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float DribblePeriodRun = 0.45f;
+
+	/** Crossover bounce (hand to hand in front of the body), seconds. */
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float CrossoverTime = 0.34f;
+
+	/** Sideways burst on a crossover, cm/s. */
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float CrossoverCut = 220.f;
+
+	/** Stick dead zone and the right-stick deflection that counts as a crossover flick. */
+	UPROPERTY(EditAnywhere, Category = "Input")
+	float StickDeadZone = 0.2f;
+
+	UPROPERTY(EditAnywhere, Category = "Input")
+	float FlickThreshold = 0.6f;
 
 private:
 	void BuildBody();
 	bool ResolveWorldRefs();
 	void PlaceAtSpot();
 	void HandleInput();
+	void UpdateMovement(float Dt, const FVector2D& Stick);
+	void UpdateDribble(float Dt);
+	FBBPose DribblePose(FVector& OutBallLocal) const;
 	void StartShot();
 	void ReleaseBall();
 	void UpdateShot(float Dt);
-	void UpdatePose();
+	void UpdatePose(float Dt);
+	FBBPose ShotPose(float T) const;
+	FBBPose IdlePose() const;
 	void UpdateCamera();
 	void FinishAttempt(bool bWasMade);
 	void ResetGame();
@@ -132,6 +189,31 @@ private:
 	float PrevBallZ = 0.f;
 	bool bMadeThisShot = false;
 	float ResultTimer = 0.f;
+
+	// Movement / dribble
+	FVector2D MoveInput = FVector2D::ZeroVector;
+	FVector MoveVelocity = FVector::ZeroVector;
+	float CurrentDistance = 420.f;
+	float GaitPhase = 0.f;
+	FVector FootOffset[2] = { FVector::ZeroVector, FVector::ZeroVector }; // actor local, Z = step lift
+	float DribbleU = 0.f;       // 0..1 bounce phase, 0 = ball in the hand
+	float DribbleSide = 1.f;    // +1 right hand, -1 left hand
+	bool bCrossover = false;
+	bool bCrossRequested = false;
+	float CrossU = 0.f;
+	bool bRightStickArmed = true;
+	bool bGamepadActive = false;
+
+	// Pose cross-fade between animation sources (idle with ball / shot / idle without ball)
+	FBBPose LastPose;
+	FBBPose BlendFrom;
+	float BlendAlpha = 1.f;
+	int32 PoseSource = -1;
+	FVector LastBallLocal = FVector::ZeroVector;
+	FVector BallBlendFrom = FVector::ZeroVector;
+	bool bLastBallHeld = false;
+	FQuat BallSpin = FQuat::Identity;
+	FVector PrevBallWorld = FVector::ZeroVector;
 
 	FString Message;
 	float MessageWorldTime = -100.f;

@@ -14,9 +14,9 @@ namespace
 	// Body parts (index into Parts)
 	enum EPart : int32
 	{
-		P_Torso, P_Head, P_Hips,
-		P_UpperArmL, P_UpperArmR, P_ForeArmL, P_ForeArmR, P_HandL, P_HandR,
-		P_ThighL, P_ThighR, P_ShinL, P_ShinR, P_FootL, P_FootR,
+		P_Torso, P_Head, P_Neck, P_Hips,
+		P_ShoulderL, P_ShoulderR, P_UpperArmL, P_UpperArmR, P_ElbowL, P_ElbowR, P_ForeArmL, P_ForeArmR, P_HandL, P_HandR,
+		P_ThighL, P_ThighR, P_KneeL, P_KneeR, P_ShinL, P_ShinR, P_FootL, P_FootR,
 		P_PartCount
 	};
 
@@ -24,39 +24,140 @@ namespace
 	constexpr float PelvisHeight = 95.f;
 	constexpr float UpperArmLen = 30.f, ForeArmLen = 28.f;
 	constexpr float ThighLen = 47.f, ShinLen = 46.f;
+	constexpr float HandLen = 17.f, HandThick = 2.5f, PalmCenter = 8.f;
 
-	// Animation timeline, seconds
-	constexpr float ReleaseTime = 0.42f;
-	constexpr float AnimEnd = 1.15f;
+	// Shot timeline, seconds (one-motion jump shot, right-handed):
+	// 0.00 hold -> 0.16 dip -> 0.38 set point above the forehead -> 0.45 take-off
+	// -> 0.56 release just before the apex (0.60) -> wrist flick / gooseneck -> 0.76 landing -> 1.50 rest
+	constexpr float ReleaseTime = 0.56f;
+	constexpr float AnimEnd = 1.5f;
 
-	// Ball positions relative to the pelvis
-	const FVector BallHold(32.f, 0.f, 8.f);
-	const FVector BallSet(16.f, 0.f, 42.f);      // in front of the face
-	const FVector BallRelease(20.f, 0.f, 101.f); // arms extended overhead
-	const FVector HandRest(4.f, 24.f, -12.f);    // arms down (Y mirrored for left)
+	const FVector HandRest(4.f, 24.f, -12.f);    // wrist with arms down (Y mirrored for left)
+	const FVector HoldWrist(24.f, 14.5f, 6.f);   // right wrist holding the ball at the waist
 
 	const FLinearColor Jersey(0.1f, 0.25f, 0.75f);
 	const FLinearColor Shorts(0.08f, 0.15f, 0.45f);
 	const FLinearColor Skin(0.62f, 0.42f, 0.3f);
 	const FLinearColor Shoes(0.08f, 0.08f, 0.08f);
 
-	float Ease(float A, float B, float Alpha) { return FMath::InterpEaseInOut(A, B, FMath::Clamp(Alpha, 0.f, 1.f), 2.f); }
-	FVector Ease(const FVector& A, const FVector& B, float Alpha) { return FMath::InterpEaseInOut(A, B, FMath::Clamp(Alpha, 0.f, 1.f), 2.f); }
-
-	// Piecewise eased curve through (time, value) keys.
-	float Track(const TArray<FVector2D>& Keys, float T)
+	struct FAnimKey
 	{
-		if (T <= Keys[0].X) return float(Keys[0].Y);
-		for (int32 i = 1; i < Keys.Num(); ++i)
+		float T;
+		FVector V;
+		FAnimKey(float InT, float S) : T(InT), V(S, 0.f, 0.f) {}
+		FAnimKey(float InT, const FVector& InV) : T(InT), V(InV) {}
+	};
+
+	// Monotone cubic Hermite spline through the keys: C1-smooth (no velocity jumps at keys, unlike
+	// chained ease-in/out segments which stop at every key) and no overshoot past a key value.
+	FVector Spline(const TArray<FAnimKey>& K, float T)
+	{
+		const int32 N = K.Num();
+		if (T <= K[0].T) return K[0].V;
+		if (T >= K[N - 1].T) return K[N - 1].V;
+
+		auto Tangent = [&K, N](int32 j)
 		{
-			if (T <= Keys[i].X)
+			FVector M = FVector::ZeroVector;
+			if (j <= 0 || j >= N - 1) return M;
+			const FVector D0 = (K[j].V - K[j - 1].V) / (K[j].T - K[j - 1].T);
+			const FVector D1 = (K[j + 1].V - K[j].V) / (K[j + 1].T - K[j].T);
+			for (int32 c = 0; c < 3; ++c)
 			{
-				const float Span = FMath::Max(float(Keys[i].X - Keys[i - 1].X), KINDA_SMALL_NUMBER);
-				const float Alpha = (T - float(Keys[i - 1].X)) / Span;
-				return Ease(float(Keys[i - 1].Y), float(Keys[i].Y), Alpha);
+				if (D0[c] * D1[c] > 0.f)
+				{
+					const double Limit = 3.0 * FMath::Min(FMath::Abs(D0[c]), FMath::Abs(D1[c]));
+					M[c] = FMath::Sign(D0[c]) * FMath::Min(FMath::Abs(0.5 * (D0[c] + D1[c])), Limit);
+				}
 			}
+			return M;
+		};
+
+		int32 i = 1;
+		while (T > K[i].T) ++i;
+		const float H = K[i].T - K[i - 1].T;
+		const float U = (T - K[i - 1].T) / H, U2 = U * U, U3 = U2 * U;
+		return (2.f * U3 - 3.f * U2 + 1.f) * K[i - 1].V + (U3 - 2.f * U2 + U) * H * Tangent(i - 1)
+			+ (-2.f * U3 + 3.f * U2) * K[i].V + (U3 - U2) * H * Tangent(i);
+	}
+	float SplineF(const TArray<FAnimKey>& K, float T) { return float(Spline(K, T).X); }
+
+	// Finger direction and palm normal of a hand. PalmSide = palm normal at Roll 0.
+	void HandFrame(float AngleDeg, const FVector& PalmSide, float Roll, FVector& OutDir, FVector& OutPalm)
+	{
+		const float A = FMath::DegreesToRadians(AngleDeg);
+		OutDir = FVector(FMath::Cos(A), 0.f, FMath::Sin(A));
+		const FVector InPlane(FMath::Sin(A), 0.f, -FMath::Cos(A)); // palm up when the fingers point back
+		OutPalm = FMath::Lerp(PalmSide, InPlane, Roll).GetSafeNormal();
+	}
+
+	// Ball center for a hand: resting on the palm.
+	FVector BallOnHand(const FVector& Wrist, const FVector& Dir, const FVector& Palm)
+	{
+		return Wrist + Dir * PalmCenter + Palm * (BBBallDims::Radius + HandThick);
+	}
+
+	// --- Dribble cycle, from real ball physics (g = 9.8 m/s^2, 56 cm drop, floor restitution ~0.78) ---
+	// One cycle: push down -> floor -> rise (slowing under gravity) -> hand catches the ball while it still rises,
+	// rides it up and pushes it down again. Nominal seconds, time-scaled to the actual dribble period.
+	constexpr float DribbleG = 980.f, DribbleH = 56.f, DribbleVCatch = 50.f;
+	constexpr float DribbleTDown = 0.16f, DribbleTUp = 0.29f, DribbleTHand = 0.12f;
+	constexpr float DribbleTFlight = DribbleTDown + DribbleTUp, DribbleTTotal = DribbleTFlight + DribbleTHand;
+	constexpr float DribbleVPush = (DribbleH - 0.5f * DribbleG * DribbleTDown * DribbleTDown) / DribbleTDown; // ~2.7 m/s
+	constexpr float DribbleVRise = (DribbleH + 0.5f * DribbleG * DribbleTUp * DribbleTUp) / DribbleTUp;       // ~3.4 m/s
+
+	struct FDribbleSample
+	{
+		float Ball = 1.f;   // ball center height, 0 = on the floor, 1 = in the hand (release height)
+		float Hand = 1.f;   // contact point of the hand, same units
+		float Flight = 0.f; // 0..1 while the ball is away from the hand
+		bool bInHand = false;
+		float Wrist = 0.f;  // finger angle offset, deg (negative = flexed down, pushing)
+	};
+
+	float Hermite01(float S, float P, float M0, float M1)
+	{
+		const float S2 = S * S, S3 = S2 * S;
+		return P + (S3 - 2.f * S2 + S) * M0 + (S3 - S2) * M1;
+	}
+
+	// U = 0 at the release (ball leaves the fingertips going down).
+	FDribbleSample SampleDribble(float U)
+	{
+		FDribbleSample O;
+		const float F = FMath::Frac(U) * DribbleTTotal;
+		if (F < DribbleTFlight)
+		{
+			const float Up = F - DribbleTDown;
+			const float Z = F < DribbleTDown
+				? DribbleH - DribbleVPush * F - 0.5f * DribbleG * F * F
+				: DribbleVRise * Up - 0.5f * DribbleG * Up * Up;
+			O.Flight = F / DribbleTFlight;
+			// Hand follows the push a little, then comes back up to meet the ball at the catch speed
+			const float Hand = Hermite01(O.Flight, DribbleH, -0.35f * DribbleVPush * DribbleTFlight, DribbleVCatch * DribbleTFlight);
+			O.Ball = Z / DribbleH;
+			O.Hand = Hand / DribbleH;
+			O.Wrist = FMath::Lerp(-30.f, 10.f, FMath::SmoothStep(0.f, 1.f, O.Flight));
 		}
-		return float(Keys.Last().Y);
+		else
+		{
+			// Catch, cushion (ball rides up a few cm with the hand) and push
+			const float S = (F - DribbleTFlight) / DribbleTHand;
+			const float Z = Hermite01(S, DribbleH, DribbleVCatch * DribbleTHand, -DribbleVPush * DribbleTHand);
+			O.Ball = O.Hand = Z / DribbleH;
+			O.bInHand = true;
+			O.Flight = 1.f;
+			O.Wrist = FMath::Lerp(10.f, -30.f, FMath::SmoothStep(0.2f, 1.f, S)); // wrist snaps down on the push
+		}
+		return O;
+	}
+
+	// Forward lean around the pelvis (positive = top goes towards the hoop).
+	FVector Lean(const FVector& RelToPelvis, float Deg)
+	{
+		float S, C;
+		FMath::SinCos(&S, &C, FMath::DegreesToRadians(Deg));
+		return FVector(RelToPelvis.X * C + RelToPelvis.Z * S, RelToPelvis.Y, -RelToPelvis.X * S + RelToPelvis.Z * C);
 	}
 
 	// Analytic two-bone IK. Returns the middle joint, writes the (reach-clamped) end point.
@@ -79,6 +180,26 @@ namespace
 	}
 }
 
+FBBPose FBBPose::Blend(const FBBPose& A, const FBBPose& B, float Alpha)
+{
+	FBBPose R;
+	R.Pelvis = FMath::Lerp(A.Pelvis, B.Pelvis, Alpha);
+	R.Lean = FMath::Lerp(A.Lean, B.Lean, Alpha);
+	R.FootLift = FMath::Lerp(A.FootLift, B.FootLift, Alpha);
+	R.HeelLift = FMath::Lerp(A.HeelLift, B.HeelLift, Alpha);
+	R.RWrist = FMath::Lerp(A.RWrist, B.RWrist, Alpha);
+	R.LWrist = FMath::Lerp(A.LWrist, B.LWrist, Alpha);
+	R.RAngle = FMath::Lerp(A.RAngle, B.RAngle, Alpha);
+	R.LAngle = FMath::Lerp(A.LAngle, B.LAngle, Alpha);
+	R.RRoll = FMath::Lerp(A.RRoll, B.RRoll, Alpha);
+	R.LOnBall = FMath::Lerp(A.LOnBall, B.LOnBall, Alpha);
+	R.LRoll = FMath::Lerp(A.LRoll, B.LRoll, Alpha);
+	R.Sway = FMath::Lerp(A.Sway, B.Sway, Alpha);
+	R.Stance = FMath::Lerp(A.Stance, B.Stance, Alpha);
+	R.Dribble = FMath::Lerp(A.Dribble, B.Dribble, Alpha);
+	return R;
+}
+
 ABBShooter::ABBShooter()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -88,7 +209,7 @@ ABBShooter::ABBShooter()
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Root);
-	Camera->SetRelativeLocation(FVector(-320.f, 120.f, 220.f));
+	Camera->SetRelativeLocation(FVector(-560.f, 240.f, 250.f)); // far enough to see the whole body and the dribble
 	Camera->SetFieldOfView(70.f);
 	Camera->bUsePawnControlRotation = false;
 }
@@ -117,15 +238,23 @@ void ABBShooter::BuildBody()
 	};
 	Make(P_Torso, BB::Cylinder(), Jersey);
 	Make(P_Head, BB::Sphere(), Skin);
+	Make(P_Neck, BB::Cylinder(), Skin);
 	Make(P_Hips, BB::Cylinder(), Shorts);
+	// Sphere joints hide the seams between cylinders -> the figure reads as one smooth body
+	Make(P_ShoulderL, BB::Sphere(), Jersey);
+	Make(P_ShoulderR, BB::Sphere(), Jersey);
 	Make(P_UpperArmL, BB::Cylinder(), Skin);
 	Make(P_UpperArmR, BB::Cylinder(), Skin);
+	Make(P_ElbowL, BB::Sphere(), Skin);
+	Make(P_ElbowR, BB::Sphere(), Skin);
 	Make(P_ForeArmL, BB::Cylinder(), Skin);
 	Make(P_ForeArmR, BB::Cylinder(), Skin);
-	Make(P_HandL, BB::Sphere(), Skin);
+	Make(P_HandL, BB::Sphere(), Skin);   // stretched into a flat ellipsoid palm
 	Make(P_HandR, BB::Sphere(), Skin);
 	Make(P_ThighL, BB::Cylinder(), Shorts);
 	Make(P_ThighR, BB::Cylinder(), Shorts);
+	Make(P_KneeL, BB::Sphere(), Skin);
+	Make(P_KneeR, BB::Sphere(), Skin);
 	Make(P_ShinL, BB::Cylinder(), Skin);
 	Make(P_ShinR, BB::Cylinder(), Skin);
 	Make(P_FootL, BB::Cube(), Shoes);
@@ -158,6 +287,8 @@ void ABBShooter::PlaceAtSpot()
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Pos(Rim.X + Fwd.X * ShotDistance, Rim.Y + Fwd.Y * ShotDistance, Hoop->GetActorLocation().Z);
 	SetActorLocationAndRotation(Pos, (-Fwd).Rotation());
+	MoveVelocity = FVector::ZeroVector;
+	CurrentDistance = ShotDistance;
 }
 
 float ABBShooter::GetMeter() const
@@ -191,23 +322,79 @@ void ABBShooter::Tick(float DeltaSeconds)
 	}
 
 	HandleInput();
+	UpdateMovement(DeltaSeconds, MoveInput);
+	UpdateDribble(DeltaSeconds);
 	UpdateShot(DeltaSeconds);
-	UpdatePose();
+	UpdatePose(DeltaSeconds);
 	UpdateCamera();
 }
 
 void ABBShooter::HandleInput()
 {
+	MoveInput = FVector2D::ZeroVector;
 	APlayerController* PC = Cast<APlayerController>(GetController());
 	if (!PC)
 	{
 		return;
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::R))
+	auto Pressed = [PC](std::initializer_list<FKey> Keys)
+	{
+		for (const FKey& K : Keys)
+		{
+			if (PC->WasInputKeyJustPressed(K)) return true;
+		}
+		return false;
+	};
+	auto Down = [PC](const FKey& K) { return PC->IsInputKeyDown(K) ? 1.f : 0.f; };
+
+	if (Pressed({ EKeys::R, EKeys::Gamepad_Special_Right }))
 	{
 		ResetGame();
 		return;
+	}
+
+	// --- Move: left stick (Y up = towards the hoop), keyboard WASD as a fallback ---
+	FVector2D Pad(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY), PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX));
+	const float PadLen = Pad.Size();
+	if (PadLen > StickDeadZone)
+	{
+		// Radial dead zone, rescaled so walking speed starts at 0
+		Pad = Pad / PadLen * FMath::Min((PadLen - StickDeadZone) / (1.f - StickDeadZone), 1.f);
+		bGamepadActive = true;
+	}
+	else
+	{
+		Pad = FVector2D::ZeroVector;
+	}
+	FVector2D Keys(Down(EKeys::W) - Down(EKeys::S), Down(EKeys::D) - Down(EKeys::A));
+	if (!Keys.IsNearlyZero())
+	{
+		Keys.Normalize();
+		bGamepadActive = false;
+	}
+	MoveInput = Pad + Keys;
+	if (MoveInput.SizeSquared() > 1.f)
+	{
+		MoveInput.Normalize();
+	}
+
+	// --- Crossover: right stick flick to the side of the free hand (re-armed when the stick returns) ---
+	const float RX = PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX);
+	bool bCrossInput = false;
+	if (FMath::Abs(RX) < 0.3f)
+	{
+		bRightStickArmed = true;
+	}
+	else if (bRightStickArmed && FMath::Abs(RX) > FlickThreshold)
+	{
+		bRightStickArmed = false;
+		bGamepadActive = true;
+		bCrossInput = FMath::Sign(RX) != FMath::Sign(DribbleSide); // flick towards the other hand
+	}
+	if (Pressed({ EKeys::Q, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder }))
+	{
+		bCrossInput = true;
 	}
 
 	if (State != EBBShotState::Ready)
@@ -215,19 +402,111 @@ void ABBShooter::HandleInput()
 		return;
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::SpaceBar))
+	if (bCrossInput && !bCrossover)
 	{
+		bCrossRequested = true;
+	}
+
+	if (Pressed({ EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Bottom }))
+	{
+		if (Pressed({ EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Bottom }))
+		{
+			bGamepadActive = true;
+		}
 		StartShot();
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::W) || PC->WasInputKeyJustPressed(EKeys::Up))
+}
+
+void ABBShooter::UpdateMovement(float Dt, const FVector2D& Stick)
+{
+	// Feet stay planted from the shot start until the landing animation ends
+	const bool bCanMove = AnimTime < 0.f && State != EBBShotState::Shooting;
+	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+	const FVector Desired = bCanMove ? (Fwd * Stick.X + Right * Stick.Y) * MoveSpeed : FVector::ZeroVector;
+	MoveVelocity = FMath::VInterpTo(MoveVelocity, Desired, Dt, bCanMove ? 7.f : 12.f);
+
+	const FVector Rim = Hoop->GetRimCenter();
+	const FVector Origin = Hoop->GetActorLocation();
+	FVector Pos = GetActorLocation() + MoveVelocity * Dt;
+
+	// Stay on our half of the court (hoop at Origin, court along its forward axis) and out from under the rim
+	const FVector HoopFwd = Hoop->GetActorForwardVector().GetSafeNormal2D();
+	const FVector HoopRight = FVector::CrossProduct(FVector::UpVector, HoopFwd);
+	const FVector Rel = Pos - Origin;
+	const float Along = FMath::Clamp(float(FVector::DotProduct(Rel, HoopFwd)), -120.f, 1200.f);
+	const float Side = FMath::Clamp(float(FVector::DotProduct(Rel, HoopRight)), -720.f, 720.f);
+	Pos = Origin + HoopFwd * Along + HoopRight * Side;
+	FVector FromRim = (Pos - Rim) * FVector(1.f, 1.f, 0.f);
+	if (FromRim.Size() < 90.f)
 	{
-		ShotDistance = FMath::Clamp(ShotDistance - DistanceStep, MinDistance, MaxDistance);
-		PlaceAtSpot();
+		FromRim = FromRim.IsNearlyZero() ? HoopFwd * 90.f : FromRim.GetSafeNormal() * 90.f;
+		Pos = FVector(Rim.X + FromRim.X, Rim.Y + FromRim.Y, Pos.Z);
 	}
-	else if (PC->WasInputKeyJustPressed(EKeys::S) || PC->WasInputKeyJustPressed(EKeys::Down))
+	Pos.Z = Origin.Z;
+
+	// Always square up to the rim: the camera stays behind the player and the shot needs no aiming
+	const FRotator Face(0.f, (Rim - Pos).Rotation().Yaw, 0.f);
+	SetActorLocationAndRotation(Pos, Face);
+	CurrentDistance = FVector::Dist2D(Pos, Rim);
+
+	// Procedural gait: feet swing along the local velocity, phase advances with the distance travelled
+	const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
+	const float Speed = LocalVel.Size2D();
+	const float K = FMath::Clamp(Speed / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
+	const float Stride = 45.f + 45.f * K;
+	GaitPhase += Dt * PI * Speed / Stride;
+	const FVector Dir = LocalVel.GetSafeNormal2D();
+	for (int32 i = 0; i < 2; ++i)
 	{
-		ShotDistance = FMath::Clamp(ShotDistance + DistanceStep, MinDistance, MaxDistance);
-		PlaceAtSpot();
+		const float Ph = GaitPhase + i * PI;
+		FootOffset[i] = Dir * (0.5f * Stride * FMath::Sin(Ph) * K);
+		FootOffset[i].Z = 9.f * FMath::Min(K * 3.f, 1.f) * FMath::Max(0.f, FMath::Cos(Ph));
+	}
+}
+
+void ABBShooter::UpdateDribble(float Dt)
+{
+	if (!(State == EBBShotState::Ready && bBallHeld))
+	{
+		return;
+	}
+	if (bCrossover)
+	{
+		CrossU += Dt / FMath::Max(CrossoverTime, 0.05f);
+		if (CrossU >= 1.f)
+		{
+			bCrossover = false;
+			DribbleSide = -DribbleSide;
+			DribbleU = CrossU - 1.f;
+		}
+		return;
+	}
+
+	const float K = FMath::Clamp(float(MoveVelocity.Size2D()) / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
+	float Rate = 1.f / FMath::Lerp(DribblePeriodStand, DribblePeriodRun, K);
+	if (K > 0.25f)
+	{
+		// Lock the rhythm to the feet: one bounce per stride (every second step), softly pulled into phase
+		float Diff = FMath::Frac(GaitPhase / (2.f * PI)) - DribbleU;
+		Diff -= FMath::RoundToFloat(Diff);
+		Rate += 1.5f * Diff * K;
+	}
+	DribbleU += Dt * FMath::Max(Rate, 0.5f);
+	if (DribbleU >= 1.f)
+	{
+		DribbleU -= 1.f;
+		// A crossover starts at the release: the ball leaves the fingertips towards the other hand
+		if (bCrossRequested)
+		{
+			bCrossRequested = false;
+			bCrossover = true;
+			CrossU = DribbleU;
+			DribbleU = 0.f;
+			// Sideways burst towards the new ball hand
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, GetActorForwardVector().GetSafeNormal2D());
+			MoveVelocity += Right * (-DribbleSide) * CrossoverCut;
+		}
 	}
 }
 
@@ -263,7 +542,7 @@ void ABBShooter::ReleaseBall()
 	DirH = DirH.RotateAngleAxis(FMath::FRandRange(-RandomYawErrorDeg, RandomYawErrorDeg), FVector::UpVector);
 
 	const FVector Velocity = (DirH * FMath::Cos(Theta) + FVector::UpVector * FMath::Sin(Theta)) * Speed * SpeedFactor;
-	const FVector Backspin = FVector::CrossProduct(DirH, FVector::UpVector) * 360.f;
+	const FVector Backspin = FVector::CrossProduct(DirH, FVector::UpVector) * BackspinDegPerSec;
 
 	Ball->Launch(Velocity, Backspin);
 
@@ -324,6 +603,8 @@ void ABBShooter::UpdateShot(float Dt)
 				State = EBBShotState::Ready;
 				bBallHeld = true;
 				MeterClock = 0.f;
+				DribbleU = 0.f;
+				bCrossover = bCrossRequested = false;
 			}
 		}
 	}
@@ -357,100 +638,271 @@ void ABBShooter::ResetGame()
 	MeterClock = 0.f;
 	Message.Reset();
 	MessageWorldTime = -100.f;
+	DribbleU = 0.f;
+	DribbleSide = 1.f;
+	bCrossover = bCrossRequested = false;
+	PlaceAtSpot();
 }
 
-void ABBShooter::UpdatePose()
+FBBPose ABBShooter::ShotPose(float T) const
 {
-	// --- 1. Animation curves (local space) ---
-	float PelvisOffset;
-	FVector BallRel = BallHold;           // relative to pelvis
-	FVector HandTargetRel = BallRelease;  // used when the ball is not in the hands
-	bool bHandsOnBall = bBallHeld;
+	// Keys are tuned so the ball never stops between the dip and the release (one fluid motion),
+	// the ball leaves the fingertips just before the apex of the jump, and the wrist snaps into a gooseneck.
+	static const TArray<FAnimKey> PelvisK = {
+		{ 0.f, -2.f }, { 0.16f, -15.f }, { 0.38f, -5.f }, { 0.46f, 5.f }, { 0.60f, 24.f },
+		{ 0.76f, 5.f }, { 0.88f, -10.f }, { 1.15f, -1.f }, { AnimEnd, -2.f } };
+	static const TArray<FAnimKey> FootK = { { 0.f, 0.f }, { 0.45f, 0.f }, { 0.60f, 19.f }, { 0.76f, 0.f } };
+	static const TArray<FAnimKey> HeelK = { { 0.f, 0.f }, { 0.36f, 0.f }, { 0.45f, 8.f }, { 0.60f, 3.f }, { 0.76f, 0.f } };
+	static const TArray<FAnimKey> LeanK = {
+		{ 0.f, 2.f }, { 0.16f, 12.f }, { 0.38f, 5.f }, { 0.56f, -2.f }, { 0.76f, 3.f }, { 0.88f, 9.f }, { 1.2f, 2.f } };
 
-	if (AnimTime >= 0.f)
+	static const TArray<FAnimKey> RWristK = {
+		{ 0.f, HoldWrist },
+		{ 0.16f, FVector(22.f, 15.f, -2.f) },   // dip: ball sinks to the hips with the knees
+		{ 0.38f, FVector(24.f, 10.f, 66.f) },   // set point: ball above the forehead, elbow under the ball
+		{ ReleaseTime, FVector(21.f, 14.f, 95.f) }, // release: arm extending, still accelerating
+		{ 0.64f, FVector(24.f, 14.f, 103.f) },  // follow-through: reach into the rim
+		{ 1.0f, FVector(24.f, 14.f, 100.f) },   // hold the follow-through
+		{ AnimEnd, HandRest } };
+	static const TArray<FAnimKey> RAngleK = {
+		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 150.f }, { 0.50f, 145.f }, // wrist cocked, ball on the palm
+		{ ReleaseTime, 125.f }, { 0.68f, -45.f },                            // ball rolls off the fingertips -> flick -> gooseneck
+		{ 1.0f, -45.f }, { AnimEnd, -90.f } };
+	static const TArray<FAnimKey> RRollK = { { 0.f, 0.f }, { 0.16f, 0.f }, { 0.38f, 1.f }, { 1.0f, 1.f }, { AnimEnd, 0.f } };
+
+	static const TArray<FAnimKey> LAngleK = {
+		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 75.f }, { ReleaseTime, 80.f }, { 0.70f, 60.f }, { 1.0f, 50.f }, { AnimEnd, -90.f } };
+	static const TArray<FAnimKey> LOnBallK = { { 0.f, 1.f }, { 0.48f, 1.f }, { 0.58f, 0.f } }; // guide hand comes off first
+	static const TArray<FAnimKey> LFreeK = {
+		{ 0.f, FVector(HoldWrist.X, -HoldWrist.Y, HoldWrist.Z) },
+		{ 0.48f, FVector(14.f, -8.f, 80.f) },
+		{ 0.62f, FVector(14.f, -18.f, 90.f) },  // guide hand peels off to the side, does not push the ball
+		{ 1.0f, FVector(12.f, -20.f, 86.f) },
+		{ AnimEnd, FVector(HandRest.X, -HandRest.Y, HandRest.Z) } };
+
+	FBBPose P;
+	P.Pelvis = SplineF(PelvisK, T);
+	P.FootLift = SplineF(FootK, T);
+	P.HeelLift = SplineF(HeelK, T);
+	P.Lean = SplineF(LeanK, T);
+	P.RWrist = Spline(RWristK, T);
+	P.RAngle = SplineF(RAngleK, T);
+	P.RRoll = SplineF(RRollK, T);
+	P.LAngle = SplineF(LAngleK, T);
+	P.LOnBall = SplineF(LOnBallK, T);
+	P.LWrist = Spline(LFreeK, T);
+	return P;
+}
+
+FBBPose ABBShooter::IdlePose() const
+{
+	FBBPose P;
+	const float Breath = FMath::Sin(IdleClock * 2.5f);
+	P.Pelvis = -2.f + 1.5f * Breath;
+	P.Lean = 2.f;
+	if (bBallHeld)
 	{
-		const float T = AnimTime;
-		static const TArray<FVector2D> PelvisKeys = {
-			{ 0.f, 0.f }, { 0.24f, -14.f }, { 0.42f, 20.f }, { 0.52f, 24.f }, { 0.72f, 0.f }, { 0.84f, -8.f }, { AnimEnd, 0.f } };
-		PelvisOffset = Track(PelvisKeys, T);
-
-		if (T < 0.24f)
-		{
-			BallRel = Ease(BallHold, BallSet, T / 0.24f);
-		}
-		else
-		{
-			BallRel = Ease(BallSet, BallRelease, (T - 0.24f) / (ReleaseTime - 0.24f));
-		}
-
-		// Follow-through: hold the "gooseneck", then lower the arms
-		const FVector FollowThrough = BallRelease + FVector(8.f, 0.f, -4.f);
-		HandTargetRel = T < 0.8f ? FollowThrough : Ease(FollowThrough, HandRest, (T - 0.8f) / (AnimEnd - 0.8f));
+		P.RWrist = HoldWrist + FVector(0.f, 0.f, FMath::Sin(IdleClock * 2.5f + 0.6f) * 1.5f);
+		P.RAngle = P.LAngle = 20.f;
+		P.RRoll = 0.f;
+		P.LOnBall = 1.f;
 	}
 	else
 	{
-		PelvisOffset = -2.f + 1.5f * FMath::Sin(IdleClock * 2.5f);
-		BallRel = BallHold + FVector(0.f, 0.f, FMath::Sin(IdleClock * 2.5f + 0.6f) * 1.5f);
-		HandTargetRel = HandRest;
+		P.RWrist = HandRest;
+		P.RAngle = P.LAngle = -90.f;
+		P.RRoll = 0.f;
+		P.LOnBall = 0.f;
 	}
+	P.LWrist = FVector(HandRest.X, -HandRest.Y, HandRest.Z);
+	return P;
+}
 
-	// --- 2. Skeleton points (local) ---
-	const FVector Pelvis(0.f, 0.f, PelvisHeight + PelvisOffset);
-	const FVector Neck = Pelvis + FVector(3.f, 0.f, 52.f);
-	const FVector HeadC = Neck + FVector(1.f, 0.f, 17.f);
-	const float FootLift = FMath::Max(0.f, PelvisOffset - 3.f);
-	const FVector BallLocal = Pelvis + BallRel;
+FBBPose ABBShooter::DribblePose(FVector& OutBallLocal) const
+{
+	// Ball path in actor-local space (origin on the floor)
+	const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
+	const float K = FMath::Clamp(float(LocalVel.Size2D()) / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
+	const float S = DribbleSide;
+	const float R = BBBallDims::Radius;
+	const float TopZ = FMath::Lerp(60.f, 72.f, K);  // low protective dribble standing, waist-high speed dribble
+	const float Drop = TopZ - R;
+	const float SpotX = 28.f + FMath::Clamp(float(LocalVel.X) * 0.05f, -6.f, 20.f); // ball pushed ahead when running
+	const float SpotY = 30.f;
 
-	if (bBallHeld && Ball)
+	const FDribbleSample D = SampleDribble(bCrossover ? CrossU : DribbleU);
+	FVector BallL(SpotX, S * SpotY, R + Drop * D.Ball);
+	if (bCrossover)
 	{
-		Ball->Hold(GetActorTransform().TransformPosition(BallLocal));
+		// Constant sideways speed during the flight -> V-shaped bounce in front of the body, caught by the other hand
+		const float Across = D.bInHand ? 1.f : D.Flight;
+		BallL.X = SpotX + 10.f * FMath::Sin(PI * Across);
+		BallL.Y = S * SpotY * (1.f - 2.f * Across);
 	}
+	OutBallLocal = BallL;
+
+	FBBPose P;
+	P.Pelvis = -12.f - 3.f * K * FMath::Abs(FMath::Sin(GaitPhase)) - (bCrossover ? 6.f * FMath::Sin(PI * D.Flight) : 0.f);
+	P.Lean = 14.f + 6.f * K;
+	P.Sway = 4.f * (bCrossover ? S * (1.f - 2.f * FMath::SmoothStep(0.f, 1.f, D.Flight)) : S); // body goes with the ball
+	P.Stance = 6.f;
+	P.Dribble = 1.f;
+	P.LOnBall = 0.f;
+
+	const FVector Pelvis(0.f, 0.f, PelvisHeight + P.Pelvis);
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const float H = Side == 0 ? 1.f : -1.f;
+		float Wt; // 1 = this hand handles the ball, 0 = guard position
+		if (bCrossover)
+		{
+			Wt = H == S ? 1.f - FMath::SmoothStep(0.f, 0.35f, D.Flight) : (D.bInHand ? 1.f : FMath::SmoothStep(0.4f, 0.85f, D.Flight));
+		}
+		else
+		{
+			Wt = H == S ? 1.f : 0.f;
+		}
+
+		// Dribbling hand: on top of the ball while in contact, otherwise above its spot (follows the push, meets the ball)
+		const FVector Contact = D.bInHand
+			? FVector(BallL.X, BallL.Y, BallL.Z + R)
+			: FVector(SpotX, H * SpotY, R + Drop * D.Hand + R);
+		const FVector Guard(24.f, H * 30.f, Pelvis.Z + 10.f); // off arm up, protecting the ball
+		const FVector HandPt = FMath::Lerp(Guard, Contact, Wt);
+
+		const float Angle = FMath::Lerp(70.f, -10.f + D.Wrist, Wt); // fingers forward, palm down, wrist flexes on the push
+		FVector DirT, PalmT;
+		HandFrame(Angle, FVector(0.f, -H, 0.f), Wt, DirT, PalmT);
+		const FVector WristL = HandPt - Lean(DirT, P.Lean) * PalmCenter - Lean(PalmT, P.Lean) * HandThick;
+		const FVector WristT = Lean(WristL - Pelvis - FVector(0.f, P.Sway, 0.f), -P.Lean);
+		if (H > 0.f)
+		{
+			P.RWrist = WristT;
+			P.RAngle = Angle;
+			P.RRoll = Wt;
+		}
+		else
+		{
+			P.LWrist = WristT;
+			P.LAngle = Angle;
+			P.LRoll = Wt;
+		}
+	}
+	return P;
+}
+
+void ABBShooter::UpdatePose(float Dt)
+{
+	// --- 1. Pose from the active source, cross-faded when the source changes ---
+	// 1 = shot, 2 = dribbling, 3 = no ball
+	const int32 Source = AnimTime >= 0.f ? 1 : (bBallHeld ? 2 : 3);
+	FVector DribbleBall = FVector::ZeroVector;
+	const FBBPose Target = Source == 1 ? ShotPose(AnimTime) : (Source == 2 ? DribblePose(DribbleBall) : IdlePose());
+	if (Source != PoseSource)
+	{
+		const bool bFirst = PoseSource < 0;
+		BlendFrom = bFirst ? Target : LastPose;
+		// Ball comes from where it was: the last held spot, or the floor after a shot (a "pass back")
+		BallBlendFrom = (bLastBallHeld || !Ball) ? LastBallLocal : GetActorTransform().InverseTransformPosition(Ball->GetActorLocation());
+		BlendAlpha = bFirst ? 1.f : 0.f;
+		PoseSource = Source;
+	}
+	BlendAlpha = FMath::Min(BlendAlpha + Dt / FMath::Max(PoseBlendTime, 0.01f), 1.f);
+	const float Alpha = FMath::SmoothStep(0.f, 1.f, BlendAlpha);
+
+	const FBBPose P = FBBPose::Blend(BlendFrom, Target, Alpha);
+	LastPose = P;
+
+	// --- 2. Hands and ball in the torso frame ---
+	FVector RDir, RPalm, LDir, LPalm;
+	HandFrame(P.RAngle, FVector(0.f, -1.f, 0.f), P.RRoll, RDir, RPalm);
+	HandFrame(P.LAngle, FVector(0.f, 1.f, 0.f), P.LRoll, LDir, LPalm);
+	const FVector BallT = BallOnHand(P.RWrist, RDir, RPalm);
+	const FVector LOnBall = BallT - LPalm * (BBBallDims::Radius + HandThick) - LDir * PalmCenter;
+	const FVector LWristT = FMath::Lerp(P.LWrist, LOnBall, FMath::Clamp(P.LOnBall, 0.f, 1.f));
+
+	// --- 3. Skeleton points (actor local) ---
+	const FVector Pelvis(0.f, 0.f, PelvisHeight + P.Pelvis);
+	auto Up = [&Pelvis, &P](const FVector& TorsoRel) { return Pelvis + FVector(0.f, P.Sway, 0.f) + Lean(TorsoRel, P.Lean); };
+	const FVector Neck = Up(FVector(3.f, 0.f, 52.f));
+	const FVector HeadC = Up(FVector(5.f, 0.f, 69.f));
+	const FVector BallLocal = FMath::Lerp(BallBlendFrom, Source == 2 ? DribbleBall : Up(BallT), Alpha);
+	LastBallLocal = BallLocal;
+	bLastBallHeld = bBallHeld;
 
 	const FTransform& X = GetActorTransform();
 	auto W = [&X](const FVector& L) { return X.TransformPosition(L); };
+	auto WD = [&X](const FVector& L) { return X.TransformVectorNoScale(L); };
 	const FVector Fwd = X.GetUnitAxis(EAxis::X);
-	const FVector Up = X.GetUnitAxis(EAxis::Z);
+	const FVector WorldUp = X.GetUnitAxis(EAxis::Z);
+
+	if (bBallHeld && Ball)
+	{
+		const FVector BallW = W(BallLocal);
+		if (Source != 2 || BlendAlpha <= 0.f)
+		{
+			BallSpin = Ball->GetActorQuat();
+		}
+		else if (Dt > KINDA_SMALL_NUMBER)
+		{
+			// Rolls with its horizontal motion (topspin when pushed ahead), plus fingertip backspin on the push
+			const FVector VH = (BallW - PrevBallWorld) * FVector(1.f, 1.f, 0.f) / Dt;
+			FVector Omega = FVector::CrossProduct(FVector::UpVector, VH) / BBBallDims::Radius;
+			Omega += X.GetUnitAxis(EAxis::Y) * (-4.f);
+			const float Rad = Omega.Size() * Dt;
+			if (Rad > KINDA_SMALL_NUMBER && Rad < 1.f)
+			{
+				BallSpin = (FQuat(Omega.GetSafeNormal(), Rad) * BallSpin).GetNormalized();
+			}
+			Ball->SetActorRotation(BallSpin, ETeleportType::TeleportPhysics);
+		}
+		Ball->Hold(BallW);
+		PrevBallWorld = BallW;
+	}
 
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		const float S = Side == 0 ? -1.f : 1.f; // left = -Y
+		const bool bRight = Side == 1;
 
-		// Arm
-		const FVector Shoulder = Pelvis + FVector(3.f, 20.f * S, 48.f);
-		FVector HandTarget;
-		if (bHandsOnBall)
-		{
-			HandTarget = BallLocal + FVector(-4.f, 11.f * S, -2.f);
-		}
-		else if (AnimTime >= 0.f)
-		{
-			HandTarget = Pelvis + HandTargetRel + FVector(0.f, 7.f * S, 0.f);
-		}
-		else
-		{
-			HandTarget = Pelvis + FVector(HandRest.X, HandRest.Y * S, HandRest.Z);
-		}
-		FVector Hand;
-		const FVector Elbow = SolveTwoBone(Shoulder, HandTarget, FVector(-0.2f, 0.6f * S, -1.f), UpperArmLen, ForeArmLen, Hand);
+		// Arm: the shooting elbow stays under the ball and points at the rim, the guide elbow points out
+		const FVector Shoulder = Up(FVector(3.f, 20.f * S, 48.f));
+		const FVector WristTarget = Up(bRight ? P.RWrist : LWristT);
+		const FVector ShotPole = bRight ? FVector(0.35f, 0.3f, -1.f) : FVector(-0.1f, -1.f, -0.5f);
+		const FVector DribblePole(-0.6f, 0.6f * S, -0.4f); // elbows back and out
+		const FVector Pole = Lean(FMath::Lerp(ShotPole, DribblePole, P.Dribble), P.Lean);
+		FVector Wrist;
+		const FVector Elbow = SolveTwoBone(Shoulder, WristTarget, Pole, UpperArmLen, ForeArmLen, Wrist);
 
-		BB::PlaceSegment(Parts[Side == 0 ? P_UpperArmL : P_UpperArmR], W(Shoulder), W(Elbow), 5.5f, 5.5f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_ForeArmL : P_ForeArmR], W(Elbow), W(Hand), 4.5f, 4.5f, Fwd);
-		BB::PlaceSphere(Parts[Side == 0 ? P_HandL : P_HandR], W(Hand), 5.f);
+		const FVector HandDir = Lean(bRight ? RDir : LDir, P.Lean);
+		const FVector PalmN = Lean(bRight ? RPalm : LPalm, P.Lean);
 
-		// Leg (knees bend forward)
+		BB::PlaceSphere(Parts[bRight ? P_ShoulderR : P_ShoulderL], W(Shoulder), 7.f);
+		BB::PlaceSegment(Parts[bRight ? P_UpperArmR : P_UpperArmL], W(Shoulder), W(Elbow), 5.5f, 5.5f, Fwd);
+		BB::PlaceSphere(Parts[bRight ? P_ElbowR : P_ElbowL], W(Elbow), 4.9f);
+		BB::PlaceSegment(Parts[bRight ? P_ForeArmR : P_ForeArmL], W(Elbow), W(Wrist), 4.6f, 3.8f, Fwd);
+		BB::PlaceSegment(Parts[bRight ? P_HandR : P_HandL], W(Wrist - HandDir * 1.5f), W(Wrist + HandDir * HandLen),
+			HandThick, 4.8f, WD(PalmN));
+
+		// Leg (knees bend forward); heels rise before take-off, toes leave the floor last
 		const FVector Hip = Pelvis + FVector(0.f, 11.f * S, -4.f);
-		const FVector Ankle(0.f, 14.f * S, 9.f + FootLift);
+		const FVector& Step = FootOffset[Side];
+		const FVector Ankle(Step.X, (14.f + P.Stance) * S + Step.Y, 9.f + P.FootLift + P.HeelLift + Step.Z);
 		FVector AnkleReached;
-		const FVector Knee = SolveTwoBone(Hip, Ankle, FVector(1.f, 0.f, 0.f), ThighLen, ShinLen, AnkleReached);
+		const FVector Knee = SolveTwoBone(Hip, Ankle, FVector(1.f, 0.f, 0.1f), ThighLen, ShinLen, AnkleReached);
+		const FVector Toe(18.f + Step.X, Ankle.Y, 4.f + P.FootLift + Step.Z + (AnkleReached.Z - Ankle.Z));
 
-		BB::PlaceSegment(Parts[Side == 0 ? P_ThighL : P_ThighR], W(Hip), W(Knee), 8.f, 8.f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_ShinL : P_ShinR], W(Knee), W(AnkleReached), 5.5f, 5.5f, Fwd);
-		BB::PlaceSegment(Parts[Side == 0 ? P_FootL : P_FootR],
-			W(AnkleReached + FVector(-6.f, 0.f, -5.f)), W(AnkleReached + FVector(18.f, 0.f, -5.f)), 4.f, 5.5f, Up);
+		BB::PlaceSegment(Parts[bRight ? P_ThighR : P_ThighL], W(Hip), W(Knee), 8.f, 8.f, Fwd);
+		BB::PlaceSphere(Parts[bRight ? P_KneeR : P_KneeL], W(Knee), 6.2f);
+		BB::PlaceSegment(Parts[bRight ? P_ShinR : P_ShinL], W(Knee), W(AnkleReached), 5.8f, 5.f, Fwd);
+		const FVector Heel = AnkleReached + FVector(-6.f, 0.f, -5.f);
+		const FVector FootUp = FVector::CrossProduct(Toe - Heel, FVector(0.f, 1.f, 0.f)).GetSafeNormal();
+		BB::PlaceSegment(Parts[bRight ? P_FootR : P_FootL], W(Heel), W(Toe), 4.f, 5.5f, FootUp.IsNearlyZero() ? WorldUp : WD(FootUp));
 	}
 
 	BB::PlaceSegment(Parts[P_Hips], W(Pelvis + FVector(0.f, -16.f, -2.f)), W(Pelvis + FVector(0.f, 16.f, -2.f)), 11.f, 11.f, Fwd);
 	BB::PlaceSegment(Parts[P_Torso], W(Pelvis), W(Neck), 12.f, 19.f, Fwd);
+	BB::PlaceSegment(Parts[P_Neck], W(Neck - (Neck - Pelvis).GetSafeNormal() * 3.f), W(HeadC), 5.f, 5.f, Fwd);
 	BB::PlaceSphere(Parts[P_Head], W(HeadC), 11.f);
 }
 
@@ -458,7 +910,7 @@ void ABBShooter::UpdateCamera()
 {
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Me = GetActorLocation();
-	FVector LookAt = FMath::Lerp(Me, Rim, 0.45f);
-	LookAt.Z = 200.f + Me.Z;
+	FVector LookAt = FMath::Lerp(Me, Rim, 0.3f);
+	LookAt.Z = 160.f + Me.Z;
 	Camera->SetWorldRotation((LookAt - Camera->GetComponentLocation()).Rotation());
 }

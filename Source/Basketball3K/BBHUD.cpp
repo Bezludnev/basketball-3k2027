@@ -67,7 +67,9 @@ void ABBHUD::DrawHUD()
 		const float MX = X0 + BW * FMath::Clamp(S->GetMeter(), 0.f, 1.f);
 		DrawRect(FLinearColor::White, MX - 3 * U, Y0 - 12 * U, 6 * U, BH + 24 * U);
 
-		const FString Hint = State == EBBShotState::Ready ? TEXT("Press SPACE when the marker is in the GREEN zone") : TEXT(" ");
+		const FString Hint = State == EBBShotState::Ready
+			? (S->IsGamepadActive() ? TEXT("Press X when the marker is in the GREEN zone") : TEXT("Press SPACE when the marker is in the GREEN zone"))
+			: TEXT(" ");
 		DrawCentered(Hint, SW * 0.5f, Y0 - 50 * U, FLinearColor::White, Big, 1.1f * U);
 	}
 
@@ -86,10 +88,12 @@ void ABBHUD::DrawHUD()
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f), SW * 0.5f - 420 * U, SH * 0.3f, 840 * U, 220 * U);
 		DrawCentered(FString::Printf(TEXT("RESULT: %d / %d"), S->GetMade(), Max), SW * 0.5f, SH * 0.3f + 30 * U,
 			FLinearColor(1.f, 0.75f, 0.2f), Big, 3.f * U);
-		DrawCentered(TEXT("Press R to play again"), SW * 0.5f, SH * 0.3f + 140 * U, FLinearColor::White, Big, 1.4f * U);
+		DrawCentered(S->IsGamepadActive() ? TEXT("Press Menu to play again") : TEXT("Press R to play again"), SW * 0.5f, SH * 0.3f + 140 * U, FLinearColor::White, Big, 1.4f * U);
 	}
 
 	// --- Controls ---
-	DrawText(TEXT("SPACE - shoot    W/S - closer/farther    R - restart"), FLinearColor(0.9f, 0.9f, 0.9f, 0.8f),
-		24 * U, SH - 44 * U, Small, 1.5f * U);
+	const TCHAR* Controls = S->IsGamepadActive()
+		? TEXT("Left stick - dribble/move    Right stick flick - crossover    X - shoot    Menu - restart")
+		: TEXT("WASD - dribble/move    Q - crossover    SPACE - shoot    R - restart    (Xbox gamepad supported)");
+	DrawText(Controls, FLinearColor(0.9f, 0.9f, 0.9f, 0.8f), 24 * U, SH - 44 * U, Small, 1.5f * U);
 }
