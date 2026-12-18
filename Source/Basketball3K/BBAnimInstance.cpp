@@ -7,7 +7,8 @@
 
 namespace
 {
-	void SamplePose(UAnimSequence* Seq, float Time, FPoseContext& Out)
+	// Samples a clip in place: root XY removed, then the per-clip correction (facing + pelvis offset) applied to the root
+	void SamplePose(UAnimSequence* Seq, float Time, FPoseContext& Out, const TMap<const UAnimSequence*, FTransform>& Fixes)
 	{
 		if (!Seq)
 		{
@@ -16,6 +17,16 @@ namespace
 		}
 		FAnimationPoseData PoseData(Out);
 		Seq->GetAnimationPose(PoseData, FAnimExtractContext(double(Time), false));
+		const FCompactPoseBoneIndex RootIdx(0);
+		if (Out.Pose.IsValidIndex(RootIdx))
+		{
+			FTransform& Root = Out.Pose[RootIdx];
+			Root.SetTranslation(FVector(0.f, 0.f, Root.GetTranslation().Z));
+			if (const FTransform* Fix = Fixes.Find(Seq))
+			{
+				Root = Root * *Fix;
+			}
+		}
 	}
 
 	float SeqLength(const UAnimSequence* Seq)
@@ -71,6 +82,14 @@ void UBBAnimInstance::SetUpper(UAnimSequence* Seq, float Time, float Weight)
 	UpperWeight = Seq ? FMath::Clamp(Weight, 0.f, 1.f) : 0.f;
 }
 
+void UBBAnimInstance::SetClipFix(const UAnimSequence* Seq, const FTransform& Fix)
+{
+	if (Seq)
+	{
+		ClipFixes.Add(Seq, Fix);
+	}
+}
+
 float UBBAnimInstance::GetActionLength() const
 {
 	return SeqLength(Action);
@@ -123,6 +142,7 @@ void FBBAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 	ActionTime = FMath::Min(I->ActionTime, SeqLength(I->Action));
 	ActionWeight = FMath::SmoothStep(0.f, 1.f, I->ActionWeight);
 	ArmIKAlpha = I->ArmIKAlpha;
+	Fixes = I->ClipFixes;
 	Upper = I->Upper;
 	UpperTime = I->Upper ? FMath::Fmod(FMath::Max(I->UpperTime, 0.f), SeqLength(I->Upper)) : 0.f;
 	UpperWeight = I->UpperWeight;
@@ -141,12 +161,12 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		return true;
 	}
 
-	SamplePose(BaseA, BaseTimeA, Output);
+	SamplePose(BaseA, BaseTimeA, Output, Fixes);
 	if (BaseB && BaseBlend > 0.f)
 	{
 		FPoseContext PoseA(Output);
 		FPoseContext PoseB(Output);
-		SamplePose(BaseB, BaseTimeB, PoseB);
+		SamplePose(BaseB, BaseTimeB, PoseB, Fixes);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseB), FAnimationPoseData(PoseA), BaseBlend, OutData);
 		Output.Pose.NormalizeRotations(); // linear quaternion blends are not unit length
@@ -174,7 +194,7 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		}
 
 		FPoseContext PoseUp(Output);
-		SamplePose(Upper, UpperTime, PoseUp);
+		SamplePose(Upper, UpperTime, PoseUp, Fixes);
 		PoseUp.Pose.NormalizeRotations();
 		for (FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
 		{
@@ -194,24 +214,13 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 	{
 		FPoseContext PoseBase(Output);
 		FPoseContext PoseAct(Output);
-		SamplePose(Action, ActionTime, PoseAct);
+		SamplePose(Action, ActionTime, PoseAct, Fixes);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseAct), FAnimationPoseData(PoseBase), ActionWeight, OutData);
 		Output.Pose.NormalizeRotations();
 	}
 
-	if (bLockRootXY)
-	{
-		// In-place: movement comes from the pawn, not from the animation's root
-		const FCompactPoseBoneIndex RootIdx(0);
-		if (Output.Pose.IsValidIndex(RootIdx))
-		{
-			FTransform& Root = Output.Pose[RootIdx];
-			Root.SetTranslation(FVector(0.f, 0.f, Root.GetTranslation().Z));
-		}
-	}
-
-	if (ArmIKAlpha > 0.f)
+	if (ArmIKAlpha > 0.001f)
 	{
 		static const FName Bones[2][3] = {
 			{ TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l") },
@@ -240,7 +249,20 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 			const FTransform Lo0 = CS.GetComponentSpaceTransform(Idx[1]);
 			const FTransform Ha0 = CS.GetComponentSpaceTransform(Idx[2]);
 			FTransform Up = Up0, Lo = Lo0, Ha = Ha0;
+			// Degenerate input (pole on the arm line, NaN targets) makes the solver produce NaN: skip this arm
+			const FVector Root = Up0.GetLocation();
+			const FVector ToEff = WristTargetCS[Side] - Root;
+			const FVector ToPole = ElbowTargetCS[Side] - Root;
+			if (ToEff.ContainsNaN() || ToPole.ContainsNaN() || ToEff.SizeSquared() < 1.f
+				|| FVector::CrossProduct(ToEff.GetSafeNormal(), ToPole.GetSafeNormal()).SizeSquared() < 1e-4f)
+			{
+				continue;
+			}
 			AnimationCore::SolveTwoBoneIK(Up, Lo, Ha, ElbowTargetCS[Side], WristTargetCS[Side], false, 1.f, 1.f);
+			if (Up.ContainsNaN() || Lo.ContainsNaN() || Ha.ContainsNaN())
+			{
+				continue;
+			}
 			// Keep the animated wrist relative to the forearm
 			Ha.SetRotation(Lo.GetRotation() * (Lo0.GetRotation().Inverse() * Ha0.GetRotation()));
 
@@ -260,6 +282,26 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 			NewTransforms.Sort(FCompareBoneTransformIndex());
 			CS.SafeSetCSBoneTransforms(NewTransforms);
 			FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(CS), Output.Pose);
+		}
+	}
+
+	// Last line of defence: a NaN / non-unit bone would poison bounds, physics and the ball
+	static bool bLoggedBadPose = false;
+	for (FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
+	{
+		FTransform& T = Output.Pose[B];
+		if (T.ContainsNaN())
+		{
+			T = Output.Pose.GetRefPose(B);
+			if (!bLoggedBadPose)
+			{
+				bLoggedBadPose = true;
+				UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] NaN bone in pose (index %d), reset to ref pose"), B.GetInt());
+			}
+		}
+		else if (!T.IsRotationNormalized())
+		{
+			T.NormalizeRotation();
 		}
 	}
 	return true;

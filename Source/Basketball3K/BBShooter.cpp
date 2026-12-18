@@ -346,6 +346,10 @@ void ABBShooter::UpdateSkeletal(float Dt, const FBBPose& P, const FVector (&Wris
 	// Arms: IK to the procedural hands (ball handling) while we have the ball or shoot (not needed with mocap)
 	const float Target = (!bMocap && (bBallHeld || AnimTime >= 0.f)) ? 1.f : 0.f;
 	ArmIKAlpha = FMath::FInterpTo(ArmIKAlpha, Target, Dt, 8.f);
+	if (ArmIKAlpha < 0.001f)
+	{
+		ArmIKAlpha = 0.f;
+	}
 	const FTransform ToCS = Body->GetRelativeTransform();
 	AI->SetArmIK(ArmIKAlpha,
 		ToCS.InverseTransformPosition(WristLocal[0]), ToCS.InverseTransformPosition(ElbowLocal[0]),
@@ -446,6 +450,36 @@ namespace
 		return Out;
 	}
 
+	// Facing + pelvis offset correction so the clip faces the mannequin's forward (+Y) and stands at the origin
+	FTransform ComputeClipFix(const UAnimSequence* Seq, float T0, float T1)
+	{
+		const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
+		const int32 CL = Ref.FindBoneIndex(TEXT("clavicle_l")), CR = Ref.FindBoneIndex(TEXT("clavicle_r"));
+		const int32 Pelvis = Ref.FindBoneIndex(TEXT("pelvis"));
+		if (CL == INDEX_NONE || CR == INDEX_NONE || Pelvis == INDEX_NONE)
+		{
+			return FTransform::Identity;
+		}
+		FVector Fwd = FVector::ZeroVector, Pel = FVector::ZeroVector;
+		constexpr int32 N = 24;
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float T = FMath::Lerp(T0, T1, (i + 0.5f) / N);
+			const FVector Right = ClipBoneCS(Seq, Ref, CR, T) - ClipBoneCS(Seq, Ref, CL, T);
+			Fwd += FVector::CrossProduct(Right, FVector::UpVector).GetSafeNormal2D(); // mannequin: right = -X, forward = +Y
+			Pel += ClipBoneCS(Seq, Ref, Pelvis, T);
+		}
+		Fwd = Fwd.GetSafeNormal2D();
+		if (Fwd.IsNearlyZero())
+		{
+			return FTransform::Identity;
+		}
+		const float YawDeg = 90.f - FMath::RadiansToDegrees(FMath::Atan2(float(Fwd.Y), float(Fwd.X)));
+		const FQuat Rot(FVector::UpVector, FMath::DegreesToRadians(YawDeg));
+		const FVector PelRot = Rot.RotateVector(Pel / N);
+		return FTransform(Rot, FVector(-PelRot.X, -PelRot.Y, 0.f));
+	}
+
 	// Release = shooting hand at its highest point (arm extended), a touch earlier
 	float FindShotRelease(const UAnimSequence* Seq)
 	{
@@ -523,9 +557,19 @@ void ABBShooter::SetupMocap()
 		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mocap clips not found in /Game/Mocap/Basketball (run Tools/unreal/import_mocap.py), using procedural arms"));
 		return;
 	}
+	DribbleFix = ComputeClipFix(McDribble, 0.f, McDribble->GetPlayLength());
 	DribbleContacts = FindContacts(McDribble);
 	McShotRelease = FindShotRelease(McShot);
 	McShotStart = FMath::Max(0.f, McShotRelease - 1.1f); // gather + rise + release, skip the clip's lead-in
+	ShotFix = ComputeClipFix(McShot, McShotStart, McShotRelease);
+	if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
+	{
+		AI->SetClipFix(McDribble, DribbleFix);
+		AI->SetClipFix(McShot, ShotFix);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Clip fixes: dribble yaw %.0f off (%.0f, %.0f), shot yaw %.0f off (%.0f, %.0f)"),
+		DribbleFix.Rotator().Yaw, DribbleFix.GetTranslation().X, DribbleFix.GetTranslation().Y,
+		ShotFix.Rotator().Yaw, ShotFix.GetTranslation().X, ShotFix.GetTranslation().Y);
 	bMocap = DribbleContacts.Num() > 0;
 
 	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap dribble %s: %.2fs, %d contacts"), *McDribble->GetName(), McDribble->GetPlayLength(), DribbleContacts.Num());
@@ -827,7 +871,7 @@ void ABBShooter::UpdateMovement(float Dt, const FVector2D& Stick)
 	const FVector Fwd = GetActorForwardVector().GetSafeNormal2D();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
 	const FVector Desired = bCanMove ? (Fwd * Stick.X + Right * Stick.Y) * MoveSpeed : FVector::ZeroVector;
-	MoveVelocity = FMath::VInterpTo(MoveVelocity, Desired, Dt, bCanMove ? 7.f : 12.f);
+	MoveVelocity = FMath::VInterpTo(MoveVelocity, Desired, Dt, bCanMove ? 12.f : 14.f);
 
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Origin = Hoop->GetActorLocation();

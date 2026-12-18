@@ -26,7 +26,7 @@ struct FBBAnimProxy : public FAnimInstanceProxy
 	float BaseTimeA = 0.f, BaseTimeB = 0.f, BaseBlend = 0.f;
 	UAnimSequence* Action = nullptr;
 	float ActionTime = 0.f, ActionWeight = 0.f;
-	bool bLockRootXY = true;
+	TMap<const UAnimSequence*, FTransform> Fixes;
 
 	// Upper body layer (spine_01 and its children), time driven by the game (ball sync)
 	UAnimSequence* Upper = nullptr;
@@ -50,6 +50,9 @@ public:
 	void SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB, float PlayRate = 1.f);
 	void PlayAction(UAnimSequence* Seq, float BlendIn = 0.15f, float BlendOut = 0.25f, float PlayRate = 1.f, float StartTime = 0.f);
 	void StopAction(float BlendOut = 0.2f);
+
+	/** Root correction for a clip (mocap captured facing another way / off-centre). Applied after root XY is removed. */
+	void SetClipFix(const UAnimSequence* Seq, const FTransform& Fix);
 
 	/** Upper body (spine_01 branch) from Seq at an explicit time, blended over the base by Weight. */
 	void SetUpper(UAnimSequence* Seq, float Time, float Weight);
@@ -96,6 +99,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequence> Upper;
+
+	TMap<const UAnimSequence*, FTransform> ClipFixes;
 	float UpperTime = 0.f;
 	float UpperWeight = 0.f;
 };
