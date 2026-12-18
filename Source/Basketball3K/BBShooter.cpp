@@ -154,7 +154,7 @@ ABBShooter::ABBShooter()
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Root);
-	Camera->SetRelativeLocation(FVector(-320.f, 120.f, 220.f));
+	Camera->SetRelativeLocation(FVector(-560.f, 240.f, 250.f)); // far enough to see the whole body and the dribble
 	Camera->SetFieldOfView(70.f);
 	Camera->bUsePawnControlRotation = false;
 }
@@ -830,7 +830,7 @@ void ABBShooter::UpdateCamera()
 {
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Me = GetActorLocation();
-	FVector LookAt = FMath::Lerp(Me, Rim, 0.45f);
-	LookAt.Z = 200.f + Me.Z;
+	FVector LookAt = FMath::Lerp(Me, Rim, 0.3f);
+	LookAt.Z = 160.f + Me.Z;
 	Camera->SetWorldRotation((LookAt - Camera->GetComponentLocation()).Rotation());
 }
