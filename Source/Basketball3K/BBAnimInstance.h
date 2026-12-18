@@ -38,11 +38,6 @@ struct FBBAnimProxy : public FAnimInstanceProxy
 	float ArmIKAlpha = 0.f;
 	FVector WristTargetCS[2];
 	FVector ElbowTargetCS[2];
-
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequence> Upper;
-	float UpperTime = 0.f;
-	float UpperWeight = 0.f;
 };
 
 UCLASS(Transient, NotBlueprintable)
@@ -53,7 +48,7 @@ class BASKETBALL3K_API UBBAnimInstance : public UAnimInstance
 public:
 	/** Base loops (B may be null). Both loop; their phases are kept in sync (normalized time). */
 	void SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB, float PlayRate = 1.f);
-	void PlayAction(UAnimSequence* Seq, float BlendIn = 0.15f, float BlendOut = 0.25f, float PlayRate = 1.f);
+	void PlayAction(UAnimSequence* Seq, float BlendIn = 0.15f, float BlendOut = 0.25f, float PlayRate = 1.f, float StartTime = 0.f);
 	void StopAction(float BlendOut = 0.2f);
 
 	/** Upper body (spine_01 branch) from Seq at an explicit time, blended over the base by Weight. */

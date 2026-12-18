@@ -49,6 +49,7 @@ def main():
             continue
         ui = unreal.FbxImportUI()
         ui.import_mesh = False
+        ui.automated_import_should_detect_type = False  # otherwise FBX with a skeleton imports as SkeletalMesh
         ui.import_animations = True
         ui.import_materials = False
         ui.import_textures = False

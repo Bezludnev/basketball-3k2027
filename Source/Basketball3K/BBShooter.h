@@ -213,6 +213,7 @@ private:
 	TArray<FBBContact> DribbleContacts;
 	float DribbleClipTime = 0.f;
 	float McShotRelease = 0.5f;   // clip time of the release
+	float McShotStart = 0.f;      // clip time where our shot starts (the clips have a long lead-in)
 	float McShotTime = -1.f;
 	FVector LastContactBall = FVector::ZeroVector;
 	bool bHaveContactBall = false;

@@ -32,14 +32,14 @@ void UBBAnimInstance::SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB
 	BaseRate = PlayRate;
 }
 
-void UBBAnimInstance::PlayAction(UAnimSequence* Seq, float BlendIn, float BlendOut, float PlayRate)
+void UBBAnimInstance::PlayAction(UAnimSequence* Seq, float BlendIn, float BlendOut, float PlayRate, float StartTime)
 {
 	if (!Seq)
 	{
 		return;
 	}
 	Action = Seq;
-	ActionTime = 0.f;
+	ActionTime = FMath::Clamp(StartTime, 0.f, SeqLength(Seq));
 	ActionRate = PlayRate;
 	ActionBlendIn = FMath::Max(BlendIn, 0.01f);
 	ActionBlendOut = FMath::Max(BlendOut, 0.01f);
@@ -149,6 +149,7 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		SamplePose(BaseB, BaseTimeB, PoseB);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseB), FAnimationPoseData(PoseA), BaseBlend, OutData);
+		Output.Pose.NormalizeRotations(); // linear quaternion blends are not unit length
 	}
 
 	if (Upper && UpperWeight > 0.f)
@@ -174,11 +175,17 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 
 		FPoseContext PoseUp(Output);
 		SamplePose(Upper, UpperTime, PoseUp);
+		PoseUp.Pose.NormalizeRotations();
 		for (FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
 		{
 			if (UpperMask[B.GetInt()])
 			{
-				Output.Pose[B].BlendWith(PoseUp.Pose[B], UpperWeight);
+				// Shortest-path slerp (a plain lerp of opposite-hemisphere quaternions collapses to zero -> NaN)
+				FTransform& Dst = Output.Pose[B];
+				const FTransform& Src = PoseUp.Pose[B];
+				Dst.SetTranslation(FMath::Lerp(Dst.GetTranslation(), Src.GetTranslation(), UpperWeight));
+				Dst.SetScale3D(FMath::Lerp(Dst.GetScale3D(), Src.GetScale3D(), UpperWeight));
+				Dst.SetRotation(FQuat::Slerp(Dst.GetRotation(), Src.GetRotation(), UpperWeight).GetNormalized());
 			}
 		}
 	}
@@ -190,6 +197,7 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		SamplePose(Action, ActionTime, PoseAct);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseAct), FAnimationPoseData(PoseBase), ActionWeight, OutData);
+		Output.Pose.NormalizeRotations();
 	}
 
 	if (bLockRootXY)
@@ -238,8 +246,9 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 
 			auto Mix = [this](const FTransform& A, const FTransform& B)
 			{
-				FTransform T;
-				T.Blend(A, B, ArmIKAlpha);
+				FTransform T = A;
+				T.SetTranslation(FMath::Lerp(A.GetTranslation(), B.GetTranslation(), ArmIKAlpha));
+				T.SetRotation(FQuat::Slerp(A.GetRotation(), B.GetRotation(), ArmIKAlpha).GetNormalized());
 				return T;
 			};
 			NewTransforms.Add(FBoneTransform(Idx[0], Mix(Up0, Up)));

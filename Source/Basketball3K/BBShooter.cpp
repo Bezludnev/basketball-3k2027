@@ -525,6 +525,7 @@ void ABBShooter::SetupMocap()
 	}
 	DribbleContacts = FindContacts(McDribble);
 	McShotRelease = FindShotRelease(McShot);
+	McShotStart = FMath::Max(0.f, McShotRelease - 1.1f); // gather + rise + release, skip the clip's lead-in
 	bMocap = DribbleContacts.Num() > 0;
 
 	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap dribble %s: %.2fs, %d contacts"), *McDribble->GetName(), McDribble->GetPlayLength(), DribbleContacts.Num());
@@ -532,7 +533,7 @@ void ABBShooter::SetupMocap()
 	{
 		UE_LOG(LogTemp, Log, TEXT("[Basketball3K]   contact %s %.2f -> %.2f"), C.Hand ? TEXT("R") : TEXT("L"), C.Start, C.End);
 	}
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap shot %s: %.2fs, release at %.2fs"), *McShot->GetName(), McShot->GetPlayLength(), McShotRelease);
+	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap shot %s: %.2fs, release at %.2fs, played from %.2fs"), *McShot->GetName(), McShot->GetPlayLength(), McShotRelease, McShotStart);
 	if (!bMocap)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] No hand contacts found in the dribble clip, using procedural arms"));
@@ -643,6 +644,10 @@ void ABBShooter::UpdateMocap(float Dt)
 
 	BallFromAlpha = FMath::Min(BallFromAlpha + Dt / 0.25f, 1.f);
 	const FVector BallW = FMath::Lerp(BallFromWorld, Target, FMath::SmoothStep(0.f, 1.f, BallFromAlpha));
+	if (BallW.ContainsNaN() || Target.ContainsNaN())
+	{
+		return; // never feed NaN into physics/render
+	}
 
 	// Spin from the horizontal motion
 	if (Dt > KINDA_SMALL_NUMBER)
@@ -914,10 +919,10 @@ void ABBShooter::StartShot()
 	{
 		if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
 		{
-			AI->PlayAction(McShot, 0.2f, 0.35f);
+			AI->PlayAction(McShot, 0.2f, 0.35f, 1.f, McShotStart);
 		}
-		ShotReleaseAt = McShotRelease;
-		ShotEndAt = McShot->GetPlayLength();
+		ShotReleaseAt = McShotRelease - McShotStart;
+		ShotEndAt = FMath::Min(McShot->GetPlayLength() - McShotStart, ShotReleaseAt + 1.3f);
 	}
 	LockedMeter = GetMeter();
 	State = EBBShotState::Shooting;
@@ -972,6 +977,13 @@ void ABBShooter::UpdateShot(float Dt)
 		if (AnimTime > ShotEndAt)
 		{
 			AnimTime = -1.f;
+			if (bMocap)
+			{
+				if (UBBAnimInstance* AI = Cast<UBBAnimInstance>(Body->GetAnimInstance()))
+				{
+					AI->StopAction(0.35f);
+				}
+			}
 		}
 	}
 
