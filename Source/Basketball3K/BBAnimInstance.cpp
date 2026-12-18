@@ -164,8 +164,10 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 	SamplePose(BaseA, BaseTimeA, Output, Fixes);
 	if (BaseB && BaseBlend > 0.f)
 	{
+		// FPoseContext's copy constructor allocates an uninitialized pose, it does not copy Output
 		FPoseContext PoseA(Output);
 		FPoseContext PoseB(Output);
+		SamplePose(BaseA, BaseTimeA, PoseA, Fixes);
 		SamplePose(BaseB, BaseTimeB, PoseB, Fixes);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseB), FAnimationPoseData(PoseA), BaseBlend, OutData);
@@ -213,6 +215,8 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 	if (Action && ActionWeight > 0.f)
 	{
 		FPoseContext PoseBase(Output);
+		PoseBase.Pose.CopyBonesFrom(Output.Pose);
+		PoseBase.Curve.CopyFrom(Output.Curve);
 		FPoseContext PoseAct(Output);
 		SamplePose(Action, ActionTime, PoseAct, Fixes);
 		FAnimationPoseData OutData(Output);
