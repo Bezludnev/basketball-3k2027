@@ -40,6 +40,14 @@ def rest_height(arm):
     return max(zs) - min(zs)
 
 
+def is_rest_pose(arm, frame):
+    """True when (almost) every bone has no rotation away from the rest pose at this frame."""
+    bpy.context.scene.frame_set(frame)
+    bones = arm.pose.bones
+    still = sum(1 for pb in bones if pb.matrix_basis.to_quaternion().angle < 1e-3)
+    return still >= 0.95 * len(bones)
+
+
 def build_stick_mesh(arm):
     """One box per bone along head->tail, weighted fully to that bone."""
     mesh = bpy.data.meshes.new("StickFigure")
@@ -98,6 +106,12 @@ def convert(src, dst, unit_scale):
     if not action:
         raise RuntimeError(f"{src}: no animation")
     start, end = (int(round(v)) for v in action.frame_range)
+    # CMU conversions begin with the rest pose (T-pose) as frame 1: it flashes when a clip loops and
+    # confuses the contact/release analysis in the game, so leave it out
+    skipped = 0
+    while start < end and skipped < 3 and is_rest_pose(arm, start):
+        start += 1
+        skipped += 1
     scene.frame_start, scene.frame_end = start, end
 
     height = rest_height(arm)
@@ -136,7 +150,8 @@ def convert(src, dst, unit_scale):
         mesh_smooth_type="FACE",
     )
     fps = scene.render.fps / scene.render.fps_base
-    log(f"{os.path.basename(src)} -> {dst}: {len(arm.data.bones)} bones, frames {start}-{end} @ {fps:g} fps, "
+    log(f"{os.path.basename(src)} -> {dst}: {len(arm.data.bones)} bones, frames {start}-{end} @ {fps:g} fps "
+        f"({skipped} rest-pose frame(s) dropped), "
         f"rest height {height:.1f} units x {scale:g} m = {height * scale:.2f} m")
 
 
