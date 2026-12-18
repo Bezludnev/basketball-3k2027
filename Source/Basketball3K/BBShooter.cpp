@@ -40,17 +40,17 @@ namespace
 	const FLinearColor Skin(0.62f, 0.42f, 0.3f);
 	const FLinearColor Shoes(0.08f, 0.08f, 0.08f);
 
-	struct FKey
+	struct FAnimKey
 	{
 		float T;
 		FVector V;
-		FKey(float InT, float S) : T(InT), V(S, 0.f, 0.f) {}
-		FKey(float InT, const FVector& InV) : T(InT), V(InV) {}
+		FAnimKey(float InT, float S) : T(InT), V(S, 0.f, 0.f) {}
+		FAnimKey(float InT, const FVector& InV) : T(InT), V(InV) {}
 	};
 
 	// Monotone cubic Hermite spline through the keys: C1-smooth (no velocity jumps at keys, unlike
 	// chained ease-in/out segments which stop at every key) and no overshoot past a key value.
-	FVector Spline(const TArray<FKey>& K, float T)
+	FVector Spline(const TArray<FAnimKey>& K, float T)
 	{
 		const int32 N = K.Num();
 		if (T <= K[0].T) return K[0].V;
@@ -80,7 +80,7 @@ namespace
 		return (2.f * U3 - 3.f * U2 + 1.f) * K[i - 1].V + (U3 - 2.f * U2 + U) * H * Tangent(i - 1)
 			+ (-2.f * U3 + 3.f * U2) * K[i].V + (U3 - U2) * H * Tangent(i);
 	}
-	float SplineF(const TArray<FKey>& K, float T) { return float(Spline(K, T).X); }
+	float SplineF(const TArray<FAnimKey>& K, float T) { return float(Spline(K, T).X); }
 
 	// Finger direction and palm normal of a hand. PalmSide = palm normal at Roll 0.
 	void HandFrame(float AngleDeg, const FVector& PalmSide, float Roll, FVector& OutDir, FVector& OutPalm)
@@ -433,15 +433,15 @@ FBBPose ABBShooter::ShotPose(float T) const
 {
 	// Keys are tuned so the ball never stops between the dip and the release (one fluid motion),
 	// the ball leaves the fingertips just before the apex of the jump, and the wrist snaps into a gooseneck.
-	static const TArray<FKey> PelvisK = {
+	static const TArray<FAnimKey> PelvisK = {
 		{ 0.f, -2.f }, { 0.16f, -15.f }, { 0.38f, -5.f }, { 0.46f, 5.f }, { 0.60f, 24.f },
 		{ 0.76f, 5.f }, { 0.88f, -10.f }, { 1.15f, -1.f }, { AnimEnd, -2.f } };
-	static const TArray<FKey> FootK = { { 0.f, 0.f }, { 0.45f, 0.f }, { 0.60f, 19.f }, { 0.76f, 0.f } };
-	static const TArray<FKey> HeelK = { { 0.f, 0.f }, { 0.36f, 0.f }, { 0.45f, 8.f }, { 0.60f, 3.f }, { 0.76f, 0.f } };
-	static const TArray<FKey> LeanK = {
+	static const TArray<FAnimKey> FootK = { { 0.f, 0.f }, { 0.45f, 0.f }, { 0.60f, 19.f }, { 0.76f, 0.f } };
+	static const TArray<FAnimKey> HeelK = { { 0.f, 0.f }, { 0.36f, 0.f }, { 0.45f, 8.f }, { 0.60f, 3.f }, { 0.76f, 0.f } };
+	static const TArray<FAnimKey> LeanK = {
 		{ 0.f, 2.f }, { 0.16f, 12.f }, { 0.38f, 5.f }, { 0.56f, -2.f }, { 0.76f, 3.f }, { 0.88f, 9.f }, { 1.2f, 2.f } };
 
-	static const TArray<FKey> RWristK = {
+	static const TArray<FAnimKey> RWristK = {
 		{ 0.f, HoldWrist },
 		{ 0.16f, FVector(22.f, 15.f, -2.f) },   // dip: ball sinks to the hips with the knees
 		{ 0.38f, FVector(24.f, 10.f, 66.f) },   // set point: ball above the forehead, elbow under the ball
@@ -449,16 +449,16 @@ FBBPose ABBShooter::ShotPose(float T) const
 		{ 0.64f, FVector(24.f, 14.f, 103.f) },  // follow-through: reach into the rim
 		{ 1.0f, FVector(24.f, 14.f, 100.f) },   // hold the follow-through
 		{ AnimEnd, HandRest } };
-	static const TArray<FKey> RAngleK = {
+	static const TArray<FAnimKey> RAngleK = {
 		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 150.f }, { 0.50f, 145.f }, // wrist cocked, ball on the palm
 		{ ReleaseTime, 125.f }, { 0.68f, -45.f },                            // ball rolls off the fingertips -> flick -> gooseneck
 		{ 1.0f, -45.f }, { AnimEnd, -90.f } };
-	static const TArray<FKey> RRollK = { { 0.f, 0.f }, { 0.16f, 0.f }, { 0.38f, 1.f }, { 1.0f, 1.f }, { AnimEnd, 0.f } };
+	static const TArray<FAnimKey> RRollK = { { 0.f, 0.f }, { 0.16f, 0.f }, { 0.38f, 1.f }, { 1.0f, 1.f }, { AnimEnd, 0.f } };
 
-	static const TArray<FKey> LAngleK = {
+	static const TArray<FAnimKey> LAngleK = {
 		{ 0.f, 20.f }, { 0.16f, 20.f }, { 0.38f, 75.f }, { ReleaseTime, 80.f }, { 0.70f, 60.f }, { 1.0f, 50.f }, { AnimEnd, -90.f } };
-	static const TArray<FKey> LOnBallK = { { 0.f, 1.f }, { 0.48f, 1.f }, { 0.58f, 0.f } }; // guide hand comes off first
-	static const TArray<FKey> LFreeK = {
+	static const TArray<FAnimKey> LOnBallK = { { 0.f, 1.f }, { 0.48f, 1.f }, { 0.58f, 0.f } }; // guide hand comes off first
+	static const TArray<FAnimKey> LFreeK = {
 		{ 0.f, FVector(HoldWrist.X, -HoldWrist.Y, HoldWrist.Z) },
 		{ 0.48f, FVector(14.f, -8.f, 80.f) },
 		{ 0.62f, FVector(14.f, -18.f, 90.f) },  // guide hand peels off to the side, does not push the ball
