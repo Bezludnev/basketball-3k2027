@@ -124,11 +124,15 @@ protected:
 	float DribblePeriodStand = 0.5f;
 
 	UPROPERTY(EditAnywhere, Category = "Dribble")
-	float DribblePeriodRun = 0.4f;
+	float DribblePeriodRun = 0.45f;
 
 	/** Crossover bounce (hand to hand in front of the body), seconds. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
 	float CrossoverTime = 0.34f;
+
+	/** Sideways burst on a crossover, cm/s. */
+	UPROPERTY(EditAnywhere, Category = "Dribble")
+	float CrossoverCut = 220.f;
 
 	/** Stick dead zone and the right-stick deflection that counts as a crossover flick. */
 	UPROPERTY(EditAnywhere, Category = "Input")
@@ -208,6 +212,8 @@ private:
 	FVector LastBallLocal = FVector::ZeroVector;
 	FVector BallBlendFrom = FVector::ZeroVector;
 	bool bLastBallHeld = false;
+	FQuat BallSpin = FQuat::Identity;
+	FVector PrevBallWorld = FVector::ZeroVector;
 
 	FString Message;
 	float MessageWorldTime = -100.f;

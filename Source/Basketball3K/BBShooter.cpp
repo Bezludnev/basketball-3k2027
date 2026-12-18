@@ -97,6 +97,61 @@ namespace
 		return Wrist + Dir * PalmCenter + Palm * (BBBallDims::Radius + HandThick);
 	}
 
+	// --- Dribble cycle, from real ball physics (g = 9.8 m/s^2, 56 cm drop, floor restitution ~0.78) ---
+	// One cycle: push down -> floor -> rise (slowing under gravity) -> hand catches the ball while it still rises,
+	// rides it up and pushes it down again. Nominal seconds, time-scaled to the actual dribble period.
+	constexpr float DribbleG = 980.f, DribbleH = 56.f, DribbleVCatch = 50.f;
+	constexpr float DribbleTDown = 0.16f, DribbleTUp = 0.29f, DribbleTHand = 0.12f;
+	constexpr float DribbleTFlight = DribbleTDown + DribbleTUp, DribbleTTotal = DribbleTFlight + DribbleTHand;
+	constexpr float DribbleVPush = (DribbleH - 0.5f * DribbleG * DribbleTDown * DribbleTDown) / DribbleTDown; // ~2.7 m/s
+	constexpr float DribbleVRise = (DribbleH + 0.5f * DribbleG * DribbleTUp * DribbleTUp) / DribbleTUp;       // ~3.4 m/s
+
+	struct FDribbleSample
+	{
+		float Ball = 1.f;   // ball center height, 0 = on the floor, 1 = in the hand (release height)
+		float Hand = 1.f;   // contact point of the hand, same units
+		float Flight = 0.f; // 0..1 while the ball is away from the hand
+		bool bInHand = false;
+		float Wrist = 0.f;  // finger angle offset, deg (negative = flexed down, pushing)
+	};
+
+	float Hermite01(float S, float P, float M0, float M1)
+	{
+		const float S2 = S * S, S3 = S2 * S;
+		return P + (S3 - 2.f * S2 + S) * M0 + (S3 - S2) * M1;
+	}
+
+	// U = 0 at the release (ball leaves the fingertips going down).
+	FDribbleSample SampleDribble(float U)
+	{
+		FDribbleSample O;
+		const float F = FMath::Frac(U) * DribbleTTotal;
+		if (F < DribbleTFlight)
+		{
+			const float Up = F - DribbleTDown;
+			const float Z = F < DribbleTDown
+				? DribbleH - DribbleVPush * F - 0.5f * DribbleG * F * F
+				: DribbleVRise * Up - 0.5f * DribbleG * Up * Up;
+			O.Flight = F / DribbleTFlight;
+			// Hand follows the push a little, then comes back up to meet the ball at the catch speed
+			const float Hand = Hermite01(O.Flight, DribbleH, -0.35f * DribbleVPush * DribbleTFlight, DribbleVCatch * DribbleTFlight);
+			O.Ball = Z / DribbleH;
+			O.Hand = Hand / DribbleH;
+			O.Wrist = FMath::Lerp(-30.f, 10.f, FMath::SmoothStep(0.f, 1.f, O.Flight));
+		}
+		else
+		{
+			// Catch, cushion (ball rides up a few cm with the hand) and push
+			const float S = (F - DribbleTFlight) / DribbleTHand;
+			const float Z = Hermite01(S, DribbleH, DribbleVCatch * DribbleTHand, -DribbleVPush * DribbleTHand);
+			O.Ball = O.Hand = Z / DribbleH;
+			O.bInHand = true;
+			O.Flight = 1.f;
+			O.Wrist = FMath::Lerp(10.f, -30.f, FMath::SmoothStep(0.2f, 1.f, S)); // wrist snaps down on the push
+		}
+		return O;
+	}
+
 	// Forward lean around the pelvis (positive = top goes towards the hoop).
 	FVector Lean(const FVector& RelToPelvis, float Deg)
 	{
@@ -428,18 +483,29 @@ void ABBShooter::UpdateDribble(float Dt)
 		return;
 	}
 
-	const float K = FMath::Clamp(MoveVelocity.Size2D() / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
-	DribbleU += Dt / FMath::Lerp(DribblePeriodStand, DribblePeriodRun, K);
+	const float K = FMath::Clamp(float(MoveVelocity.Size2D()) / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
+	float Rate = 1.f / FMath::Lerp(DribblePeriodStand, DribblePeriodRun, K);
+	if (K > 0.25f)
+	{
+		// Lock the rhythm to the feet: one bounce per stride (every second step), softly pulled into phase
+		float Diff = FMath::Frac(GaitPhase / (2.f * PI)) - DribbleU;
+		Diff -= FMath::RoundToFloat(Diff);
+		Rate += 1.5f * Diff * K;
+	}
+	DribbleU += Dt * FMath::Max(Rate, 0.5f);
 	if (DribbleU >= 1.f)
 	{
 		DribbleU -= 1.f;
-		// A crossover starts when the ball is back in the hand
+		// A crossover starts at the release: the ball leaves the fingertips towards the other hand
 		if (bCrossRequested)
 		{
 			bCrossRequested = false;
 			bCrossover = true;
 			CrossU = DribbleU;
 			DribbleU = 0.f;
+			// Sideways burst towards the new ball hand
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, GetActorForwardVector().GetSafeNormal2D());
+			MoveVelocity += Right * (-DribbleSide) * CrossoverCut;
 		}
 	}
 }
@@ -654,62 +720,57 @@ FBBPose ABBShooter::IdlePose() const
 
 FBBPose ABBShooter::DribblePose(FVector& OutBallLocal) const
 {
-	// Ball path in actor-local space (origin on the floor). |cos| gives a dribble that is slow at the top
-	// (in the hand) and fastest at the floor, with a sharp bounce.
+	// Ball path in actor-local space (origin on the floor)
 	const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
 	const float K = FMath::Clamp(float(LocalVel.Size2D()) / FMath::Max(MoveSpeed, 1.f), 0.f, 1.f);
 	const float S = DribbleSide;
 	const float R = BBBallDims::Radius;
-	const float TopZ = 68.f;                                   // ball center when it is in the hand
-	const float SpotX = 30.f + FMath::Clamp(float(LocalVel.X) * 0.04f, -6.f, 16.f); // pushed ahead when running
+	const float TopZ = FMath::Lerp(60.f, 72.f, K);  // low protective dribble standing, waist-high speed dribble
+	const float Drop = TopZ - R;
+	const float SpotX = 28.f + FMath::Clamp(float(LocalVel.X) * 0.05f, -6.f, 20.f); // ball pushed ahead when running
 	const float SpotY = 30.f;
 
-	FVector BallL;
+	const FDribbleSample D = SampleDribble(bCrossover ? CrossU : DribbleU);
+	FVector BallL(SpotX, S * SpotY, R + Drop * D.Ball);
 	if (bCrossover)
 	{
-		// V-shaped bounce in front of the body, from one hand to the other
-		BallL.X = SpotX + 8.f * FMath::Sin(PI * CrossU);
-		BallL.Y = S * SpotY * (1.f - 2.f * CrossU);
-		BallL.Z = R + (TopZ - R) * FMath::Abs(FMath::Cos(PI * CrossU));
-	}
-	else
-	{
-		BallL = FVector(SpotX, S * SpotY, R + (TopZ - R) * FMath::Abs(FMath::Cos(PI * DribbleU)));
+		// Constant sideways speed during the flight -> V-shaped bounce in front of the body, caught by the other hand
+		const float Across = D.bInHand ? 1.f : D.Flight;
+		BallL.X = SpotX + 10.f * FMath::Sin(PI * Across);
+		BallL.Y = S * SpotY * (1.f - 2.f * Across);
 	}
 	OutBallLocal = BallL;
 
 	FBBPose P;
-	P.Pelvis = -12.f - 3.f * K * FMath::Abs(FMath::Sin(GaitPhase)) - (bCrossover ? 5.f * FMath::Sin(PI * CrossU) : 0.f);
+	P.Pelvis = -12.f - 3.f * K * FMath::Abs(FMath::Sin(GaitPhase)) - (bCrossover ? 6.f * FMath::Sin(PI * D.Flight) : 0.f);
 	P.Lean = 14.f + 6.f * K;
-	P.Sway = 4.f * (bCrossover ? S * (1.f - 2.f * FMath::SmoothStep(0.f, 1.f, CrossU)) : S); // body goes with the ball
+	P.Sway = 4.f * (bCrossover ? S * (1.f - 2.f * FMath::SmoothStep(0.f, 1.f, D.Flight)) : S); // body goes with the ball
 	P.Stance = 6.f;
 	P.Dribble = 1.f;
 	P.LOnBall = 0.f;
 
 	const FVector Pelvis(0.f, 0.f, PelvisHeight + P.Pelvis);
-	const float LowContact = TopZ + R - 9.f;  // the hand follows the push this far, then waits for the ball
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		const float H = Side == 0 ? 1.f : -1.f;
-		float Wt;
+		float Wt; // 1 = this hand handles the ball, 0 = guard position
 		if (bCrossover)
 		{
-			Wt = H == S ? 1.f - FMath::SmoothStep(0.25f, 0.6f, CrossU) : FMath::SmoothStep(0.4f, 0.75f, CrossU);
+			Wt = H == S ? 1.f - FMath::SmoothStep(0.f, 0.35f, D.Flight) : (D.bInHand ? 1.f : FMath::SmoothStep(0.4f, 0.85f, D.Flight));
 		}
 		else
 		{
 			Wt = H == S ? 1.f : 0.f;
 		}
 
-		// Dribbling hand: on top of the ball while in contact, otherwise waiting above the spot
-		const FVector Spot(SpotX, H * SpotY, 0.f);
-		const float C = FMath::Clamp(1.f - float(FVector::Dist2D(BallL, Spot)) / 15.f, 0.f, 1.f);
-		const FVector Contact(FMath::Lerp(Spot.X, BallL.X, C), FMath::Lerp(Spot.Y, BallL.Y, C),
-			FMath::Lerp(LowContact, FMath::Max(float(BallL.Z) + R, LowContact), C));
+		// Dribbling hand: on top of the ball while in contact, otherwise above its spot (follows the push, meets the ball)
+		const FVector Contact = D.bInHand
+			? FVector(BallL.X, BallL.Y, BallL.Z + R)
+			: FVector(SpotX, H * SpotY, R + Drop * D.Hand + R);
 		const FVector Guard(24.f, H * 30.f, Pelvis.Z + 10.f); // off arm up, protecting the ball
 		const FVector HandPt = FMath::Lerp(Guard, Contact, Wt);
 
-		const float Angle = FMath::Lerp(70.f, -10.f, Wt); // fingers forward, palm down on the ball
+		const float Angle = FMath::Lerp(70.f, -10.f + D.Wrist, Wt); // fingers forward, palm down, wrist flexes on the push
 		FVector DirT, PalmT;
 		HandFrame(Angle, FVector(0.f, -H, 0.f), Wt, DirT, PalmT);
 		const FVector WristL = HandPt - Lean(DirT, P.Lean) * PalmCenter - Lean(PalmT, P.Lean) * HandThick;
@@ -777,7 +838,26 @@ void ABBShooter::UpdatePose(float Dt)
 
 	if (bBallHeld && Ball)
 	{
-		Ball->Hold(W(BallLocal));
+		const FVector BallW = W(BallLocal);
+		if (Source != 2 || BlendAlpha <= 0.f)
+		{
+			BallSpin = Ball->GetActorQuat();
+		}
+		else if (Dt > KINDA_SMALL_NUMBER)
+		{
+			// Rolls with its horizontal motion (topspin when pushed ahead), plus fingertip backspin on the push
+			const FVector VH = (BallW - PrevBallWorld) * FVector(1.f, 1.f, 0.f) / Dt;
+			FVector Omega = FVector::CrossProduct(FVector::UpVector, VH) / BBBallDims::Radius;
+			Omega += X.GetUnitAxis(EAxis::Y) * (-4.f);
+			const float Rad = Omega.Size() * Dt;
+			if (Rad > KINDA_SMALL_NUMBER && Rad < 1.f)
+			{
+				BallSpin = (FQuat(Omega.GetSafeNormal(), Rad) * BallSpin).GetNormalized();
+			}
+			Ball->SetActorRotation(BallSpin, ETeleportType::TeleportPhysics);
+		}
+		Ball->Hold(BallW);
+		PrevBallWorld = BallW;
 	}
 
 	for (int32 Side = 0; Side < 2; ++Side)
