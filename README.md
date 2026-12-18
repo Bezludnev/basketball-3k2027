@@ -42,7 +42,13 @@
 | `BBHUD` | счёт, точки попыток, шкала силы, сообщения SWISH / SCORE / MISS / AIRBALL |
 | `Tools/blender/make_models.py` | генерирует модели кольца с сеткой и мяча в Blender (`blender -b -P make_models.py`) |
 | `Content/Python/init_unreal.py` | автоимпорт FBX при старте редактора |
+| `Tools/blender/cmu_add_dummy_mesh.py` | делает FBX-скелеты без меша (CMU) пригодными для Unreal: добавляет «палочного человечка», чинит единицы (`blender -b --factory-startup -P cmu_add_dummy_mesh.py -- <in> <out>`) |
+| `Tools/unreal/retarget_mocap.py` | импорт стороннего mocap со своим скелетом, IK Rig + IK Retargeter, пакетный перенос клипов на манекена (`UnrealEditor-Cmd ... -run=pythonscript -script="retarget_mocap.py --src <dir> --name CMU"`) |
 
 Физика броска: скорость считается по баллистике так, чтобы мяч прошёл через центр кольца под углом вылета 55°, затем ошибка тайминга превращается в ошибку скорости (±0.6% в зелёной зоне), плюс небольшой случайный разброс по направлению. Дальше всё решает физика: отскоки от дужки и щита честные.
 
 Параметры (угол, ширина зон, скорость шкалы, число попыток) вынесены в `UPROPERTY` в `BBShooter.h`.
+
+## Mocap
+
+Клипы CMU: The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Сторонние анимации (`Content/Mocap`) в git не хранятся: каждый импортирует их у себя скриптами выше.

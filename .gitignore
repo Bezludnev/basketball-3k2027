@@ -9,3 +9,4 @@ DerivedDataCache/
 # Third-party content imported locally (Epic mannequin, mocap packs) - not redistributed
 Content/Characters/
 Content/Mocap/
+__pycache__/
