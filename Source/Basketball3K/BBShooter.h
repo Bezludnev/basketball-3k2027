@@ -128,9 +128,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float ShotDistance = 420.f;
 
-	/** Running speed while dribbling, cm/s. */
+	/** Running speed while dribbling, cm/s (mocap dribble clips are recorded at 1.1-2.1 m/s). */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
-	float MoveSpeed = 400.f;
+	float MoveSpeed = 300.f;
 
 	/** One bounce standing / at full speed, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
@@ -192,6 +192,8 @@ private:
 	// Shot timeline used by UpdateShot (procedural defaults, replaced by the mocap clip)
 	float ShotReleaseAt = 0.56f;
 	float ShotEndAt = 1.5f;
+	bool bLayupShot = false;
+	float LayupTravelScale = 1.f;
 
 	UPROPERTY()
 	TObjectPtr<ABBBall> Ball;

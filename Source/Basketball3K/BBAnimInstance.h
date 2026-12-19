@@ -24,6 +24,13 @@ struct FBBAnimProxy : public FAnimInstanceProxy
 	UAnimSequence* BaseA = nullptr;
 	UAnimSequence* BaseB = nullptr;
 	float BaseTimeA = 0.f, BaseTimeB = 0.f, BaseBlend = 0.f;
+	bool bMirrorA = false, bMirrorB = false;
+
+	// Left/right mirroring: partner bone per compact bone (itself for centre bones)
+	TArray<int32> MirrorPartner;
+	int32 MirrorPartnerBones = -1;
+	void BuildMirrorPartners(const FCompactPose& Pose);
+	void SampleClip(UAnimSequence* Seq, float Time, bool bMirror, FPoseContext& Out);
 	UAnimSequence* Action = nullptr;
 	float ActionTime = 0.f, ActionWeight = 0.f;
 	TMap<const UAnimSequence*, FTransform> Fixes;
@@ -48,6 +55,11 @@ class BASKETBALL3K_API UBBAnimInstance : public UAnimInstance
 public:
 	/** Base loops (B may be null). Both loop; their phases are kept in sync (normalized time). */
 	void SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB, float PlayRate = 1.f);
+	/**
+	 * Base at explicit times chosen by the game (each clip its own clock; used for mocap whose contacts drive the ball).
+	 * bMirror plays a clip left/right mirrored (e.g. a shuffle to the left used for moving right).
+	 */
+	void SetBaseAt(UAnimSequence* A, float TimeA, UAnimSequence* B, float TimeB, float BlendToB, bool bMirrorA = false, bool bMirrorB = false);
 	void PlayAction(UAnimSequence* Seq, float BlendIn = 0.15f, float BlendOut = 0.25f, float PlayRate = 1.f, float StartTime = 0.f);
 	void StopAction(float BlendOut = 0.2f);
 
@@ -85,6 +97,11 @@ private:
 	float BaseBlend = 0.f;
 	float BaseRate = 1.f;
 	float BasePhase = 0.f;
+	bool bBaseExplicit = false;
+	float BaseTimeA = 0.f;
+	float BaseTimeB = 0.f;
+	bool bBaseMirrorA = false;
+	bool bBaseMirrorB = false;
 
 	float ActionTime = 0.f;
 	float ActionRate = 1.f;

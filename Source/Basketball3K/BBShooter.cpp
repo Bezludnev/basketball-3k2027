@@ -470,6 +470,12 @@ void ABBShooter::UpdateMovement(float Dt, const FVector2D& Stick)
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Origin = Hoop->GetActorLocation();
 	FVector Pos = GetActorLocation() + MoveVelocity * Dt;
+	if (AnimTime >= 0.f)
+	{
+		// Shot clips with travel (layup run-in) move the player
+		const FVector RootMotion = CharacterAnim->TakeShotRootMotion(AnimTime) * LayupTravelScale;
+		Pos += GetActorTransform().TransformVectorNoScale(RootMotion);
+	}
 
 	// Stay on our half of the court (hoop at Origin, court along its forward axis) and out from under the rim
 	const FVector HoopFwd = Hoop->GetActorForwardVector().GetSafeNormal2D();
@@ -553,8 +559,38 @@ void ABBShooter::UpdateDribble(float Dt)
 
 void ABBShooter::StartShot()
 {
+	// On the move close to the rim the shot becomes a layup (needs the layup clip)
+	bLayupShot = false;
+	LayupTravelScale = 1.f;
+	EBBShotKind Kind = EBBShotKind::JumpShot;
+	if (const UBBMoveSet* MS = CharacterAnim->HasLayup() ? CharacterAnim->GetMoveSet() : nullptr)
+	{
+		const FVector LocalVel = GetActorTransform().InverseTransformVectorNoScale(MoveVelocity);
+		const bool bStickHeld = MoveInput.SizeSquared() > 0.09f;
+		const bool bFastEnough = LocalVel.Size2D() > MS->LayupMinSpeed;
+		const bool bNotAway = LocalVel.GetSafeNormal2D().X > -0.3f; // driving in or across, not backing off
+		if (bStickHeld && bFastEnough && bNotAway && CurrentDistance < MS->LayupMaxDistance)
+		{
+			Kind = EBBShotKind::Layup;
+		}
+	}
+
 	// Mocap replaces the procedural shot timeline with the clip's own release / end
-	CharacterAnim->PlayShot(ShotReleaseAt, ShotEndAt);
+	FBBShotTiming Timing;
+	if (CharacterAnim->PlayShot(Kind, Timing))
+	{
+		ShotReleaseAt = Timing.ReleaseAt;
+		ShotEndAt = Timing.EndAt;
+		bLayupShot = Timing.Kind == EBBShotKind::Layup;
+		if (bLayupShot)
+		{
+			// Scale the clip's run-in so the release happens at the right distance from the rim
+			const float Ideal = CurrentDistance - CharacterAnim->GetMoveSet()->LayupReleaseDistance;
+			const float Fwd = float(Timing.Travel.X);
+			LayupTravelScale = Fwd > 30.f ? FMath::Clamp(Ideal / Fwd, 0.25f, 1.3f) : 1.f;
+			UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Layup from %.0f cm, clip run-in %.0f cm, scale %.2f"), CurrentDistance, Fwd, LayupTravelScale);
+		}
+	}
 	LockedMeter = GetMeter();
 	State = EBBShotState::Shooting;
 	AnimTime = 0.f;
@@ -571,7 +607,8 @@ void ABBShooter::ReleaseBall()
 	const float H = Target.Z - P.Z;
 
 	// Ballistic speed that passes through the rim center at the chosen launch angle
-	float Theta = FMath::DegreesToRadians(LaunchAngleDeg);
+	const float AngleDeg = bLayupShot && CharacterAnim->GetMoveSet() ? CharacterAnim->GetMoveSet()->LayupLaunchAngle : LaunchAngleDeg;
+	float Theta = FMath::DegreesToRadians(AngleDeg);
 	float Denom = 2.f * FMath::Square(FMath::Cos(Theta)) * (D * FMath::Tan(Theta) - H);
 	while (Denom <= 1.f && Theta < FMath::DegreesToRadians(80.f))
 	{
