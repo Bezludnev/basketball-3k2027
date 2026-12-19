@@ -164,7 +164,7 @@ private:
 	float LastRootMotionTime = 0.f;
 
 	// Held ball
-	FVector LastContactBall = FVector::ZeroVector;
+	FVector LastContactBall = FVector::ZeroVector; // actor space
 	bool bHaveContactBall = false;
 	FVector BallFromWorld = FVector::ZeroVector; // blend start when the ball (re)enters the hands
 	float BallFromAlpha = 1.f;

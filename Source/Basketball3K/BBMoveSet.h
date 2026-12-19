@@ -87,7 +87,7 @@ public:
 
 	/** Fastest / slowest play rate of a moving dribble when matching the ground speed. */
 	UPROPERTY(EditAnywhere, Category = "Dribble", meta = (ClampMin = "0.1"))
-	float DribbleMaxRate = 1.6f;
+	float DribbleMaxRate = 1.4f;
 
 	UPROPERTY(EditAnywhere, Category = "Dribble", meta = (ClampMin = "0.1"))
 	float DribbleMinRate = 0.7f;

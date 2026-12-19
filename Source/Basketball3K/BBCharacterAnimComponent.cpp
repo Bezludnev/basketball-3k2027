@@ -559,7 +559,8 @@ void UBBCharacterAnimComponent::UpdateBall(float Dt, ABBBall* Ball, const FBBAni
 		if (InHand)
 		{
 			Target = PalmWorld(InHand->Hand) - Down;
-			LastContactBall = Target;
+			// Kept relative to the player: the ball leaves the hand with the player's speed
+			LastContactBall = Body->GetOwner()->GetActorTransform().InverseTransformPosition(Target);
 			bHaveContactBall = true;
 		}
 		else
@@ -574,7 +575,7 @@ void UBBCharacterAnimComponent::UpdateBall(float Dt, ABBBall* Ball, const FBBAni
 				if (Ct.End <= T && Ct.End > PrevEnd) { PrevC = &Ct; PrevEnd = Ct.End; }
 				if (Ct.Start >= T && Ct.Start < NextStart) { NextC = &Ct; NextStart = Ct.Start; }
 			}
-			const FVector P0 = bHaveContactBall ? LastContactBall : PalmWorld(PrevC->Hand) - Down;
+			const FVector P0 = bHaveContactBall ? Body->GetOwner()->GetActorTransform().TransformPosition(LastContactBall) : PalmWorld(PrevC->Hand) - Down;
 			const FVector P1 = PalmWorld(NextC->Hand) - Down;
 			// Clip time runs at CurRate: convert the bounce to real time so gravity stays 980
 			const float Rate = FMath::Max(CurRate, 0.1f);

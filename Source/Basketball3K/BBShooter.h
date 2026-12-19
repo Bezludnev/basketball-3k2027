@@ -128,9 +128,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float ShotDistance = 420.f;
 
-	/** Running speed while dribbling, cm/s (mocap dribble clips are recorded at 1.1-2.1 m/s). */
+	/** Running speed while dribbling, cm/s. The CMU dribble takes are walking pace (1.3-1.6 m/s): much faster makes the steps hurried. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
-	float MoveSpeed = 300.f;
+	float MoveSpeed = 200.f;
 
 	/** One bounce standing / at full speed, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
