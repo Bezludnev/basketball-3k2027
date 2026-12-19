@@ -11,6 +11,7 @@ Then play with it:
 Arguments (anything left out keeps the UBBMoveSet default: mannequin + CMU 06_06 / 124_05):
   --name        asset name suffix -> /Game/Mocap/MoveSets/DA_MoveSet_<name>
   --dribble     looping dribble clip
+  --dribble-window S E   part of the dribble clip to loop, seconds (0 0 = whole clip)
   --shot        jump shot clip
   --idle        standing without the ball
   --lead-in     seconds of the shot clip played before the release (default 1.1)
@@ -28,6 +29,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--name", required=True)
     p.add_argument("--dribble")
+    p.add_argument("--dribble-window", type=float, nargs=2)
     p.add_argument("--shot")
     p.add_argument("--idle")
     p.add_argument("--lead-in", type=float)
@@ -57,12 +59,15 @@ def main():
     for prop, clip in (("dribble", args.dribble), ("shot", args.shot), ("idle", args.idle)):
         if clip:
             asset.set_editor_property(prop, load_clip(clip))
+    if args.dribble_window is not None:
+        asset.set_editor_property("dribble_window", unreal.Vector2D(*args.dribble_window))
     if args.lead_in is not None:
         asset.set_editor_property("shot_lead_in", args.lead_in)
 
     unreal.EditorAssetLibrary.save_loaded_asset(asset)
     unreal.log(f"[Basketball3K] move set {path}: dribble={asset.get_editor_property('dribble')} "
-               f"shot={asset.get_editor_property('shot')} idle={asset.get_editor_property('idle')}")
+               f"window={asset.get_editor_property('dribble_window')} shot={asset.get_editor_property('shot')} "
+               f"idle={asset.get_editor_property('idle')}")
 
 
 main()

@@ -86,6 +86,40 @@
 - Нецелая длина клипа ломает импорт, помогает `snap_to_closest_frame_boundary`.
 - Тест игры без окна: `-game -RenderOffScreen` работает, а с `-nullrhi` игра до уровня не доходит.
 
+## Mocap из обычного видео (`Tools/videomocap`)
+
+Временные анимации, когда нужного движения нет ни в CMU, ни в Mixamo. Проверено на записи экрана с ведением и кроссоверами (19 декабря 2026). Всё полученное лежит только локально, в git не идёт.
+
+Окружение (один раз, около 1.5 ГБ вместе с моделями):
+
+```
+uv venv --python 3.11 G:/basketball3k27/tools/videomocap/.venv
+uv pip install --python G:/basketball3k27/tools/videomocap/.venv/Scripts/python.exe rtmlib onnxruntime-gpu opencv-python numpy scipy
+uv pip install --python G:/basketball3k27/tools/videomocap/.venv/Scripts/python.exe torch --index-url https://download.pytorch.org/whl/cpu
+curl -L -o G:/basketball3k27/tools/videomocap/weights/pretrained_h36m_detectron_coco.bin https://dl.fbaipublicfiles.com/video-pose-3d/pretrained_h36m_detectron_coco.bin
+```
+
+Если `onnxruntime` и `onnxruntime-gpu` встали оба, удалить первый. Без CUDA-библиотек rtmlib работает на CPU: 400 кадров примерно за 5 минут. Модели rtmlib (около 550 МБ) качаются при первом запуске. Веса VideoPose3D под лицензией CC BY-NC: для учёбы можно, для коммерческой игры нет.
+
+Шаги (пути к скриптам от корня репо, `py` = python из окружения выше):
+
+1. `py Tools/videomocap/pose2d.py <видео> cross2d.npz --start 0 --end 13.3` — 2D-точки COCO-17 по кадрам и превью со скелетом (`cross2d_preview.mp4`), его стоит просмотреть.
+2. `py Tools/videomocap/lift3d.py cross2d.npz <веса> cross3d.npz --pitch 21` — 3D через VideoPose3D. `--pitch`: на сколько градусов камера смотрит сверху. Мерить по кругу на полу: sin(угла) = высота круга / ширина на картинке.
+3. `py Tools/videomocap/make_loop.py cross3d.npz loop.npz --start 8.07 --end 11.5 --mirror --dribble-gain 2 --free-hand-damp 0.3 --roll 1.05` — петля из куска записи (по желанию).
+4. `blender -b --factory-startup -P Tools/videomocap/joints_to_cmu_fbx.py -- loop.npz <любой CMU .fbx> fbx_bones/VID_X.fbx` — движение на скелет CMU.
+5. Дальше как с CMU: `cmu_add_dummy_mesh.py fbx_bones fbx_ue`, затем `retarget_mocap.py` с `MOCAP_SRC=.../fbx_ue MOCAP_NAME=Video`, затем `create_moveset.py --name Video --dribble /Game/Mocap/Video/Video_VID_X --dribble-window 0 0`.
+6. Запуск: `-MoveSet=/Game/Mocap/MoveSets/DA_MoveSet_Video`.
+
+Что выяснилось:
+
+- **VideoPose3D не инвариантна к масштабу.** Если нормировать по всему кадру, мелкая фигура (116 px из 720) превращается в позу почти без движения: запястья ходили всего на 15 см. Нормируем в виртуальном квадрате вокруг человека, где он занимает половину высоты, как в Human3.6M.
+- **Наклон камеры.** Вертикаль по «щиколотки → таз» в стойке завалена назад (таз позади стоп), и корпус уходит вперёд на 55°. С `--pitch` по кругу на полу стало 46°. Это всё ещё больше, чем на видео: сеть училась на горизонтальных камерах. Подгонять pitch выше нельзя, колени уходят за щиколотки.
+- **2D-ошибки во время кроссовера.** Корпус почти боком, плечи схлопываются, суставы прыгают. `lift3d.py` возвращает перепутанные лево/право и заменяет выбросы интерполяцией (около 14% кадров).
+- **Ход ведущей руки занижен, свободная рука качается почти так же.** Игра искала касания и по свободной руке, и мяч летал высоко. `--dribble-gain 2 --free-hand-damp 0.3` (ведущая рука определяется по энергии колебаний за ~1 с) дал 9 касаний за петлю вместо 6.
+- **Касание на стыке петли теряется.** Нижнюю точку `FindContacts` признаёт только после подъёма на 6 см, а клип не зациклен при анализе. `--roll` переносит начало петли сразу после нижней точки.
+- **Голый скелет в FBX экспортируется без bind pose.** Импортёр берёт за rest pose кадр, на котором был экспорт. Поэтому кадр 1 — rest pose, как в файлах CMU, а `cmu_add_dummy_mesh` его снова отрезает.
+- Кроссовер в записи только в одну сторону (слева направо). Вторая половина петли — его зеркало.
+
 ## Что дальше
 
 - **Mixamo** (нужен вход Adobe): ведение на бегу, кроссовер, лей-ап. Конвейер готов, в `retarget_mocap.py` есть `--mesh-fbx` для персонажа «With Skin».
