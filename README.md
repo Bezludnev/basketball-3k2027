@@ -57,4 +57,6 @@
 
 ## Mocap
 
+Что сработало и что нет с анимацией и mocap: [docs/animation-findings.md](docs/animation-findings.md).
+
 Клипы CMU: The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Сторонние анимации (`Content/Mocap`) в git не хранятся: каждый импортирует их у себя скриптами выше.
