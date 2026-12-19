@@ -33,6 +33,107 @@ namespace
 	{
 		return Seq ? FMath::Max(Seq->GetPlayLength(), 0.01f) : 1.f;
 	}
+
+	// Reflection across the mannequin's left/right plane (X = 0; the mannequin faces +Y, its right is -X).
+	// A rotation conjugated by that reflection keeps its X part and flips Y and Z.
+	FQuat ReflectQuat(const FQuat& Q)
+	{
+		return FQuat(Q.X, -Q.Y, -Q.Z, Q.W);
+	}
+
+	FTransform ReflectFix(const FTransform& Fix)
+	{
+		const FVector T = Fix.GetTranslation();
+		return FTransform(ReflectQuat(Fix.GetRotation()), FVector(-T.X, T.Y, T.Z), Fix.GetScale3D());
+	}
+
+	/**
+	 * Mirrors a local-space pose left/right. In component space every bone takes its partner's motion (relative to the
+	 * partner's reference pose), reflected, applied on top of its own reference pose: independent of bone axis conventions.
+	 */
+	void MirrorPose(FCompactPose& Pose, const TArray<int32>& Partner)
+	{
+		const int32 N = Pose.GetNumBones();
+		TArray<FTransform> CS, RefCS, Out;
+		CS.SetNum(N);
+		RefCS.SetNum(N);
+		Out.SetNum(N);
+		for (FCompactPoseBoneIndex B : Pose.ForEachBoneIndex())
+		{
+			const int32 I = B.GetInt();
+			const FCompactPoseBoneIndex P = I == 0 ? FCompactPoseBoneIndex(INDEX_NONE) : Pose.GetParentBoneIndex(B);
+			CS[I] = P.IsValid() ? Pose[B] * CS[P.GetInt()] : Pose[B];
+			RefCS[I] = P.IsValid() ? Pose.GetRefPose(B) * RefCS[P.GetInt()] : Pose.GetRefPose(B);
+		}
+		for (int32 I = 0; I < N; ++I)
+		{
+			const int32 Pi = Partner.IsValidIndex(I) && Partner[I] >= 0 ? Partner[I] : I;
+			const FQuat Delta = CS[Pi].GetRotation() * RefCS[Pi].GetRotation().Inverse();
+			const FVector T = CS[Pi].GetTranslation();
+			Out[I] = FTransform((ReflectQuat(Delta) * RefCS[I].GetRotation()).GetNormalized(), FVector(-T.X, T.Y, T.Z), CS[Pi].GetScale3D());
+		}
+		for (FCompactPoseBoneIndex B : Pose.ForEachBoneIndex())
+		{
+			const int32 I = B.GetInt();
+			const FCompactPoseBoneIndex P = I == 0 ? FCompactPoseBoneIndex(INDEX_NONE) : Pose.GetParentBoneIndex(B);
+			Pose[B] = P.IsValid() ? Out[I].GetRelativeTransform(Out[P.GetInt()]) : Out[I];
+		}
+	}
+}
+
+void FBBAnimProxy::BuildMirrorPartners(const FCompactPose& Pose)
+{
+	const FBoneContainer& BC = Pose.GetBoneContainer();
+	const FReferenceSkeleton& Ref = BC.GetReferenceSkeleton();
+	const int32 N = Pose.GetNumBones();
+	MirrorPartner.Init(INDEX_NONE, N);
+	for (FCompactPoseBoneIndex B : Pose.ForEachBoneIndex())
+	{
+		const int32 Mesh = BC.MakeMeshPoseIndex(B).GetInt();
+		const FString Name = Ref.GetBoneName(Mesh).ToString();
+		FString Other;
+		if (Name.EndsWith(TEXT("_l"))) Other = Name.LeftChop(2) + TEXT("_r");
+		else if (Name.EndsWith(TEXT("_r"))) Other = Name.LeftChop(2) + TEXT("_l");
+		int32 Partner = B.GetInt();
+		if (!Other.IsEmpty())
+		{
+			const int32 OtherMesh = BC.GetPoseBoneIndexForBoneName(FName(*Other));
+			const FCompactPoseBoneIndex OtherCompact = OtherMesh != INDEX_NONE ? BC.MakeCompactPoseIndex(FMeshPoseBoneIndex(OtherMesh)) : FCompactPoseBoneIndex(INDEX_NONE);
+			if (OtherCompact.IsValid())
+			{
+				Partner = OtherCompact.GetInt();
+			}
+		}
+		MirrorPartner[B.GetInt()] = Partner;
+	}
+	MirrorPartnerBones = N;
+}
+
+void FBBAnimProxy::SampleClip(UAnimSequence* Seq, float Time, bool bMirror, FPoseContext& Out)
+{
+	if (!bMirror || !Seq)
+	{
+		SamplePose(Seq, Time, Out, Fixes);
+		return;
+	}
+	// Mirrored: sample the raw pose, mirror it, then root XY removal + the mirrored clip fix
+	FAnimationPoseData PoseData(Out);
+	Seq->GetAnimationPose(PoseData, FAnimExtractContext(double(Time), false));
+	if (MirrorPartnerBones != Out.Pose.GetNumBones())
+	{
+		BuildMirrorPartners(Out.Pose);
+	}
+	MirrorPose(Out.Pose, MirrorPartner);
+	const FCompactPoseBoneIndex RootIdx(0);
+	if (Out.Pose.IsValidIndex(RootIdx))
+	{
+		FTransform& Root = Out.Pose[RootIdx];
+		Root.SetTranslation(FVector(0.f, 0.f, Root.GetTranslation().Z));
+		if (const FTransform* Fix = Fixes.Find(Seq))
+		{
+			Root = Root * ReflectFix(*Fix);
+		}
+	}
 }
 
 void UBBAnimInstance::SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB, float PlayRate)
@@ -41,6 +142,20 @@ void UBBAnimInstance::SetBase(UAnimSequence* A, UAnimSequence* B, float BlendToB
 	BaseB = B;
 	BaseBlend = B ? FMath::Clamp(BlendToB, 0.f, 1.f) : 0.f;
 	BaseRate = PlayRate;
+	bBaseExplicit = false;
+	bBaseMirrorA = bBaseMirrorB = false;
+}
+
+void UBBAnimInstance::SetBaseAt(UAnimSequence* A, float TimeA, UAnimSequence* B, float TimeB, float BlendToB, bool bMirrorA, bool bMirrorB)
+{
+	bBaseMirrorA = bMirrorA;
+	bBaseMirrorB = bMirrorB;
+	BaseA = A;
+	BaseB = B;
+	BaseBlend = B ? FMath::Clamp(BlendToB, 0.f, 1.f) : 0.f;
+	BaseTimeA = TimeA;
+	BaseTimeB = TimeB;
+	bBaseExplicit = true;
 }
 
 void UBBAnimInstance::PlayAction(UAnimSequence* Seq, float BlendIn, float BlendOut, float PlayRate, float StartTime)
@@ -100,7 +215,7 @@ void UBBAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Super::NativeUpdateAnimation(DeltaSeconds);
 
 	// Base phase: average of both loop lengths, weighted, so A and B stay in step (left foot with left foot)
-	if (BaseA)
+	if (BaseA && !bBaseExplicit)
 	{
 		const float Len = FMath::Lerp(SeqLength(BaseA), BaseB ? SeqLength(BaseB) : SeqLength(BaseA), BaseBlend);
 		BasePhase = FMath::Frac(BasePhase + DeltaSeconds * BaseRate / Len);
@@ -136,8 +251,18 @@ void FBBAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 	BaseA = I->BaseA;
 	BaseB = I->BaseB;
 	BaseBlend = I->BaseBlend;
-	BaseTimeA = I->BasePhase * SeqLength(I->BaseA);
-	BaseTimeB = I->BasePhase * SeqLength(I->BaseB);
+	bMirrorA = I->bBaseMirrorA;
+	bMirrorB = I->bBaseMirrorB;
+	if (I->bBaseExplicit)
+	{
+		BaseTimeA = FMath::Clamp(I->BaseTimeA, 0.f, SeqLength(I->BaseA));
+		BaseTimeB = FMath::Clamp(I->BaseTimeB, 0.f, SeqLength(I->BaseB));
+	}
+	else
+	{
+		BaseTimeA = I->BasePhase * SeqLength(I->BaseA);
+		BaseTimeB = I->BasePhase * SeqLength(I->BaseB);
+	}
 	Action = I->Action;
 	ActionTime = FMath::Min(I->ActionTime, SeqLength(I->Action));
 	ActionWeight = FMath::SmoothStep(0.f, 1.f, I->ActionWeight);
@@ -161,14 +286,14 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		return true;
 	}
 
-	SamplePose(BaseA, BaseTimeA, Output, Fixes);
+	SampleClip(BaseA, BaseTimeA, bMirrorA, Output);
 	if (BaseB && BaseBlend > 0.f)
 	{
 		// FPoseContext's copy constructor allocates an uninitialized pose, it does not copy Output
 		FPoseContext PoseA(Output);
 		FPoseContext PoseB(Output);
-		SamplePose(BaseA, BaseTimeA, PoseA, Fixes);
-		SamplePose(BaseB, BaseTimeB, PoseB, Fixes);
+		SampleClip(BaseA, BaseTimeA, bMirrorA, PoseA);
+		SampleClip(BaseB, BaseTimeB, bMirrorB, PoseB);
 		FAnimationPoseData OutData(Output);
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseB), FAnimationPoseData(PoseA), BaseBlend, OutData);
 		Output.Pose.NormalizeRotations(); // linear quaternion blends are not unit length

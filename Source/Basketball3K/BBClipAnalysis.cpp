@@ -129,10 +129,10 @@ namespace BBClip
 	}
 
 	// Release = shooting hand at its highest point (arm extended), a touch earlier
-	float FindShotRelease(const UAnimSequence* Seq)
+	float FindShotRelease(const UAnimSequence* Seq, int32 Hand, float* OutPeakZ)
 	{
 		const FReferenceSkeleton& Ref = Seq->GetSkeleton()->GetReferenceSkeleton();
-		const int32 Bone = FindPalmBone(Ref, 1);
+		const int32 Bone = FindPalmBone(Ref, Hand);
 		const float Len = Seq->GetPlayLength();
 		float Best = Len * 0.5f, BestZ = -1e9f;
 		for (float T = 0.f; T < Len * 0.85f; T += 1.f / 60.f)
@@ -140,7 +140,34 @@ namespace BBClip
 			const float Zt = Bone != INDEX_NONE ? float(ClipBoneCS(Seq, Ref, Bone, T).Z) : 0.f;
 			if (Zt > BestZ) { BestZ = Zt; Best = T; }
 		}
+		if (OutPeakZ)
+		{
+			*OutPeakZ = BestZ;
+		}
 		return FMath::Max(Best - 0.03f, 0.05f);
+	}
+
+	float FindShotReleaseAnyHand(const UAnimSequence* Seq, int32& OutHand)
+	{
+		float PeakL = 0.f, PeakR = 0.f;
+		const float TL = FindShotRelease(Seq, 0, &PeakL);
+		const float TR = FindShotRelease(Seq, 1, &PeakR);
+		OutHand = PeakL > PeakR + 2.f ? 0 : 1; // ties go to the right hand
+		return OutHand == 0 ? TL : TR;
+	}
+
+	FVector RootTranslation(const UAnimSequence* Seq, float T)
+	{
+		FTransform L;
+		Seq->GetBoneTransform(L, FSkeletonPoseBoneIndex(0), FAnimExtractContext(double(FMath::Clamp(T, 0.f, Seq->GetPlayLength())), false), false);
+		return L.GetTranslation();
+	}
+
+	FVector ClipTravel(const UAnimSequence* Seq, float T0, float T1, const FTransform& Fix)
+	{
+		const FVector D = RootTranslation(Seq, T1) - RootTranslation(Seq, T0);
+		const FVector R = Fix.GetRotation().RotateVector(D);
+		return FVector(R.X, R.Y, 0.f);
 	}
 
 	// Ball between two hand contacts: down to the floor, bounce (restitution ~0.78), up into the next hand.

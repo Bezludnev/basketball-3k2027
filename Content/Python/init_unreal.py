@@ -68,4 +68,6 @@ def _on_tick(_dt):
         unreal.log_warning(f"[Basketball3K] model import failed: {e}")
 
 
-_handle = unreal.register_slate_post_tick_callback(_on_tick)
+# Also runs in -game, where there is no editor to import with: skip there
+if unreal.get_editor_subsystem(unreal.EditorAssetSubsystem) is not None:
+    _handle = unreal.register_slate_post_tick_callback(_on_tick)

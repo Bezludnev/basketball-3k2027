@@ -33,8 +33,17 @@ namespace BBClip
 	/** Facing + pelvis offset correction so the clip faces the mannequin's forward (+Y) and stands at the origin. */
 	FTransform ComputeClipFix(const UAnimSequence* Seq, float T0, float T1);
 
-	/** Release = shooting hand at its highest point (arm extended), a touch earlier. */
-	float FindShotRelease(const UAnimSequence* Seq);
+	/** Release = shooting hand (0 = left, 1 = right) at its highest point (arm extended), a touch earlier. */
+	float FindShotRelease(const UAnimSequence* Seq, int32 Hand = 1, float* OutPeakZ = nullptr);
+
+	/** Same, for whichever hand goes higher (layups can be left-handed). */
+	float FindShotReleaseAnyHand(const UAnimSequence* Seq, int32& OutHand);
+
+	/** Root bone translation of the clip at time T (the capture's travel over the floor lives here). */
+	FVector RootTranslation(const UAnimSequence* Seq, float T);
+
+	/** Floor travel of the clip between T0 and T1 in mannequin component space, after the clip fix rotation. */
+	FVector ClipTravel(const UAnimSequence* Seq, float T0, float T1, const FTransform& Fix);
 
 	/**
 	 * Ball between two hand contacts: from P0 down to the floor, bounce (restitution ~0.78), up into P1.
