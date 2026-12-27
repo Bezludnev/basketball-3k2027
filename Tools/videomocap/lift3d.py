@@ -61,22 +61,39 @@ class TemporalModel(nn.Module):
         return x.reshape(b, -1, self.joints_out, 3)
 
 
-def clean_2d(kp, sc):
+def clean_2d(kp, sc, facing=None):
     """
     Fixes the two usual 2D failures on a small, fast-moving figure: left/right swapped for a few frames (the body
     seen almost side-on during a crossover) and single joints jumping away. Swaps are undone by comparing every frame
     with the previous one as is and mirrored; jumps (far from a 9-frame median, or low score) are interpolated.
+    facing "away" / "towards": the video shows the person always from the back / the front (a game camera behind
+    the player). Then the side is known in every frame: the body's left is on the image left from the back. This
+    replaces the frame-to-frame check, which can lock onto a wrong swap for seconds (the lift then turns the body
+    around: the network reads swapped labels as the front view).
     """
     kp, sc = kp.copy(), sc.copy()
     swaps = 0
-    for i in range(1, len(kp)):
+
+    def swap(i):
+        kp[i][COCO_LEFT + COCO_RIGHT] = kp[i][COCO_RIGHT + COCO_LEFT]
+        s = sc[i].copy()
+        sc[i][COCO_LEFT + COCO_RIGHT] = s[COCO_RIGHT + COCO_LEFT]
+
+    for i in range(len(kp)):
+        if facing:
+            # left minus right, shoulders + hips, along the image x
+            lr = kp[i, [5, 11], 0].sum() - kp[i, [6, 12], 0].sum()
+            if (lr > 0) == (facing == "away"):
+                swap(i)
+                swaps += 1
+            continue
+        if i == 0:
+            continue
         keep = np.linalg.norm(kp[i] - kp[i - 1], axis=1).sum()
         sw = kp[i].copy()
         sw[COCO_LEFT + COCO_RIGHT] = sw[COCO_RIGHT + COCO_LEFT]
         if np.linalg.norm(sw - kp[i - 1], axis=1).sum() < 0.7 * keep:
-            kp[i] = sw
-            s = sc[i].copy()
-            sc[i][COCO_LEFT + COCO_RIGHT] = s[COCO_RIGHT + COCO_LEFT]
+            swap(i)
             swaps += 1
     torso = np.median(np.linalg.norm((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 11] + kp[:, 12]) / 2, axis=1))
     from scipy.ndimage import median_filter
@@ -141,11 +158,13 @@ def main():
     p.add_argument("weights")
     p.add_argument("out")
     p.add_argument("--pitch", type=float, default=None, help="degrees the camera looks down at the person")
+    p.add_argument("--facing", choices=["away", "towards"], default=None,
+                   help="the video shows the person always from the back (away) or the front: fixes depth flips")
     p.add_argument("--smooth", type=float, default=1.5, help="gaussian sigma in frames on the 3D joints, 0 = off")
     a = p.parse_args()
 
     d = np.load(a.pose2d)
-    kp, w, h = clean_2d(d["keypoints"], d["scores"]), float(d["width"]), float(d["height"])
+    kp, w, h = clean_2d(d["keypoints"], d["scores"], a.facing), float(d["width"]), float(d["height"])
     # The network is not scale invariant: it was trained on Human3.6M, where the person fills about half of a
     # 1000 px frame. Normalise in a fixed virtual square frame around the person sized like that (fixed for the
     # whole clip, so the person's own motion in the image is kept); the full frame would make a far-away figure tiny.
