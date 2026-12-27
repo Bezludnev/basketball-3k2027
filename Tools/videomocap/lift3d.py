@@ -207,6 +207,66 @@ def camera_path(kp, w_img, h_img, fov, rot, fps):
     return path
 
 
+def rotate_about(w, t, joints, center, axis, a):
+    k = axis / np.linalg.norm(axis)
+    for jn in joints:
+        r = w[t, jn] - center
+        w[t, jn] = center + r * np.cos(a) + np.cross(k, r) * np.sin(a) + k * k.dot(r) * (1 - np.cos(a))
+
+
+def limit_lean(w, max_lean):
+    """
+    Seen from the back with a level camera, the lift bends the torso forward far too much (the shortened torso in
+    the image reads as a deep bow): 40-50 degrees while the person stands nearly upright. A dribble stance leans
+    the torso some 20-30 degrees. Frames over max_lean get the upper body (spine up, arms and head with it) turned
+    back about the pelvis.
+    """
+    w = w.copy()
+    v = w[:, 8] - w[:, 0]
+    lean = np.degrees(np.arccos(np.clip(v[:, 2] / np.linalg.norm(v, axis=1), -1, 1)))
+    fix = np.radians(np.maximum(lean - max_lean, 0.0))
+    for t in np.nonzero(fix > 0)[0]:
+        axis = np.cross(v[t], [0.0, 0.0, 1.0])
+        if np.linalg.norm(axis) > 1e-6:
+            rotate_about(w, t, range(7, 17), w[t, 0].copy(), axis, fix[t])
+    print(f"torso lean: {np.count_nonzero(fix)} of {len(w)} frames brought to {max_lean:.0f} deg "
+          f"(was mean {lean.mean():.0f}, max {lean.max():.0f})")
+    return w
+
+
+def head_up(w, min_cva):
+    """
+    The lift hangs the head forward (chin to the chest), most of all when the body leans into a dribble stance.
+    People keep the head up: the craniovertebral angle (horizontal vs. the line from the base of the neck to the
+    ear) is about 48-50 degrees on average in healthy adults, lower means forward head posture. Here the base of the
+    neck is the thorax joint and the ear is taken halfway between the nose and the top of the head. Frames under
+    min_cva get the head (nose and top) turned back about the thorax, around the horizontal axis across the line.
+    """
+    w = w.copy()
+    th = w[:, 8]
+    ear = (w[:, 9] + w[:, 10]) / 2
+    v = ear - th
+    horiz = np.linalg.norm(v[:, :2], axis=1)
+    cva = np.degrees(np.arctan2(v[:, 2], horiz))
+    fix = np.radians(np.maximum(min_cva - cva, 0.0))
+    fixed = 0
+    for t in np.nonzero(fix > 0)[0]:
+        axis = np.cross(v[t], [0.0, 0.0, 1.0])
+        n = np.linalg.norm(axis)
+        if n < 1e-6:
+            continue
+        k = axis / n
+        a = fix[t]
+        for jn in (9, 10):
+            r = w[t, jn] - th[t]
+            # Rodrigues: rotate r about k by a (towards the vertical)
+            w[t, jn] = th[t] + r * np.cos(a) + np.cross(k, r) * np.sin(a) + k * k.dot(r) * (1 - np.cos(a))
+        fixed += 1
+    print(f"head up: {fixed} of {len(w)} frames lifted to a craniovertebral angle of {min_cva:.0f} deg "
+          f"(was mean {cva.mean():.0f}, 10% under {np.percentile(cva, 10):.0f})")
+    return w
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("pose2d")
@@ -222,6 +282,10 @@ def main():
                    help="move the body over the floor: from the planted feet (steps), or from the person's size "
                         "and place in the image (running to / from a still camera); default in place")
     p.add_argument("--fov", type=float, default=50.0, help="camera vertical field of view, degrees (--root-motion camera)")
+    p.add_argument("--max-lean", type=float, default=0.0,
+                   help="turn the upper body back to at most this forward lean, degrees (0 = off)")
+    p.add_argument("--head-up", type=float, default=50.0,
+                   help="lift the head to at least this craniovertebral angle, degrees (0 = off)")
     p.add_argument("--smooth", type=float, default=1.5, help="gaussian sigma in frames on the 3D joints, 0 = off")
     a = p.parse_args()
 
@@ -257,6 +321,10 @@ def main():
     if a.smooth > 0:
         world = gaussian_filter1d(world, a.smooth, axis=0, mode="nearest")
     # put the lowest ankle on the floor (smoothed so the body does not bob with detection noise)
+    if a.max_lean > 0:
+        world = limit_lean(world, a.max_lean)
+    if a.head_up > 0:
+        world = head_up(world, a.head_up)
     if a.root_motion == "feet":
         world = root_motion(world, fps)
     elif a.root_motion == "camera":
