@@ -124,7 +124,7 @@ def predict(model, kp):
     return out.mean(0)
 
 
-def to_world(j, pitch=None):
+def to_world(j, pitch=None, camera_axes=False):
     """
     Camera space (x right, y down, z forward) -> Z-up world facing +Y, floor at z = 0.
     Up: with pitch (degrees the camera looks down at the person) it is the camera's up tilted by that much; without,
@@ -143,13 +143,68 @@ def to_world(j, pitch=None):
         up = np.array([0.0, -np.cos(p), -np.sin(p)])
     # facing: perpendicular to the hip and shoulder lines (right -> left x up points forward)
     side = ((j[:, 4] - j[:, 1]) + (j[:, 11] - j[:, 14])).mean(0)  # towards the body's left
+    if camera_axes:
+        # the person turns around (runs to and from the camera): world forward = away from the camera instead
+        side = np.array([-1.0, 0.0, 0.0])
     fwd = np.cross(side, up)  # left x up = forward for a right-handed frame with x = right
     fwd -= up * fwd.dot(up)
     fwd /= np.linalg.norm(fwd)
     right = np.cross(fwd, up)
     rot = np.stack([right, fwd, up])  # rows: world x, y, z
     w = (j - j[:, :1]) @ rot.T
-    return w
+    return w, rot
+
+
+def root_motion(w, fps):
+    """
+    The lift gives the body around the pelvis only. Move it over the floor from the feet instead: a foot on the floor
+    does not slide, so the body moves by minus that foot's motion relative to the pelvis. Every frame the feet are
+    weighted by how close to the floor and how still they are; in the air the last velocity is kept. The game
+    camera follows the player, so the image position says nothing about it.
+    """
+    ank = w[:, [3, 6]]  # right, left ankle, pelvis-relative, z up
+    vel = np.diff(ank, axis=0, prepend=ank[:1])  # (T, 2, 3)
+    z = ank[..., 2] - ank[..., 2].min(1, keepdims=True)  # height above the lower foot
+    speed = np.linalg.norm(vel[..., :2], axis=-1) * fps
+    wgt = np.exp(-z / 0.03 - speed / 1.5)
+    low = ank[..., 2].min(1)
+    floor = np.percentile(low, 10)
+    step = np.zeros((len(w), 3))
+    for t in range(1, len(w)):
+        if low[t] - floor > 0.12:  # both feet up: flight, keep going
+            step[t, :2] = step[t - 1, :2]
+            continue
+        step[t, :2] = -(wgt[t, :, None] * vel[t, :, :2]).sum(0) / max(wgt[t].sum(), 1e-6)
+    step[:, :2] = gaussian_filter1d(step[:, :2], 2.0, axis=0, mode="nearest")
+    path = np.cumsum(step, axis=0)
+    dist = np.linalg.norm(path[-1, :2])
+    span = path[:, :2].max(0) - path[:, :2].min(0)
+    print(f"root motion: travels {span[0]:.1f} m sideways, {span[1]:.1f} m forward-back, ends {dist:.1f} m from the start")
+    return w + path[:, None, :]
+
+
+def camera_path(kp, w_img, h_img, fov, rot, fps):
+    """
+    Where the person is relative to a still camera: the distance from the torso's size in the image (shoulders ->
+    hips, ~0.5 m, which changes little with the pose), the side from the image x. Pinhole with a vertical field of
+    view of fov degrees. Returned in the lift's world frame (z up), z = 0. Good for running towards / away from the
+    camera, where the feet say little (the stride is along the view).
+    """
+    f = (h_img / 2) / np.tan(np.radians(fov) / 2)
+    sh = (kp[:, 5] + kp[:, 6]) / 2
+    hp = (kp[:, 11] + kp[:, 12]) / 2
+    torso = gaussian_filter1d(np.linalg.norm(sh - hp, axis=1), 6.0, mode="nearest")
+    hx = gaussian_filter1d(hp[:, 0], 4.0, mode="nearest")
+    z = f * 0.5 / torso
+    x = (hx - w_img / 2) * z / f
+    cam = np.stack([x, np.zeros_like(x), z], -1)
+    cam -= cam[0]
+    path = cam @ rot.T
+    path[:, 2] = 0
+    span = path[:, :2].max(0) - path[:, :2].min(0)
+    print(f"root motion from the camera: distance {z.min():.1f}-{z.max():.1f} m, travels {span[0]:.1f} m sideways, "
+          f"{span[1]:.1f} m forward-back")
+    return path
 
 
 def main():
@@ -160,11 +215,20 @@ def main():
     p.add_argument("--pitch", type=float, default=None, help="degrees the camera looks down at the person")
     p.add_argument("--facing", choices=["away", "towards"], default=None,
                    help="the video shows the person always from the back (away) or the front: fixes depth flips")
+    p.add_argument("--start", type=float, default=0.0, help="seconds into the 2D sequence")
+    p.add_argument("--end", type=float, default=None)
+    p.add_argument("--track", action="store_true", help="virtual frame follows the person (size changes a lot)")
+    p.add_argument("--root-motion", choices=["feet", "camera"], default=None,
+                   help="move the body over the floor: from the planted feet (steps), or from the person's size "
+                        "and place in the image (running to / from a still camera); default in place")
+    p.add_argument("--fov", type=float, default=50.0, help="camera vertical field of view, degrees (--root-motion camera)")
     p.add_argument("--smooth", type=float, default=1.5, help="gaussian sigma in frames on the 3D joints, 0 = off")
     a = p.parse_args()
 
     d = np.load(a.pose2d)
-    kp, w, h = clean_2d(d["keypoints"], d["scores"], a.facing), float(d["width"]), float(d["height"])
+    fps = float(d["fps"])
+    i0, i1 = int(round(a.start * fps)), (int(round(a.end * fps)) if a.end else len(d["keypoints"]))
+    kp, w, h = clean_2d(d["keypoints"][i0:i1], d["scores"][i0:i1], a.facing), float(d["width"]), float(d["height"])
     # The network is not scale invariant: it was trained on Human3.6M, where the person fills about half of a
     # 1000 px frame. Normalise in a fixed virtual square frame around the person sized like that (fixed for the
     # whole clip, so the person's own motion in the image is kept); the full frame would make a far-away figure tiny.
@@ -172,6 +236,16 @@ def main():
     side = height / 0.5
     center = np.median(kp.reshape(-1, 2), axis=0)
     norm = (kp - center) / side * 2
+    if a.track:
+        # The person runs towards / away from the camera: the size in the image changes a lot. Follow the person
+        # with the virtual frame (centre on the hips, size from the body height, both smoothed); the travel over
+        # the floor then comes from the feet (--root-motion), not from the image.
+        tall = np.max(kp[:, :, 1], 1) - np.min(kp[:, :, 1], 1)
+        tall = gaussian_filter1d(tall, 5.0, mode="nearest") * 1.05
+        hip = gaussian_filter1d((kp[:, 11] + kp[:, 12]) / 2, 3.0, axis=0, mode="nearest")
+        off = np.median((kp[:, 11] + kp[:, 12]) / 2 - center, axis=0) / side * 2  # where the hips sit in the frame
+        norm = (kp - hip[:, None]) / (tall[:, None, None] / 0.5) * 2 + off
+        print(f"tracking the person: height {tall.min():.0f}-{tall.max():.0f} px")
     print(f"person ~{height:.0f} px tall of a {w:.0f}x{h:.0f} frame, virtual frame {side:.0f} px")
 
     model = TemporalModel()
@@ -179,10 +253,14 @@ def main():
     model.load_state_dict(ck["model_pos"])
     model.eval()
     j = predict(model, norm.astype(np.float32))
-    world = to_world(j, a.pitch)
+    world, rot = to_world(j, a.pitch, camera_axes=a.root_motion == "camera")
     if a.smooth > 0:
         world = gaussian_filter1d(world, a.smooth, axis=0, mode="nearest")
     # put the lowest ankle on the floor (smoothed so the body does not bob with detection noise)
+    if a.root_motion == "feet":
+        world = root_motion(world, fps)
+    elif a.root_motion == "camera":
+        world = world + camera_path(kp, w, h, a.fov, rot, fps)[:, None, :]
     floor = np.minimum(world[:, 3, 2], world[:, 6, 2])
     floor = gaussian_filter1d(floor, 3.0, mode="nearest")
     world[..., 2] -= floor[:, None]

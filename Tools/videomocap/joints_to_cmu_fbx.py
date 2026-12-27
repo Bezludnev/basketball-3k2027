@@ -21,9 +21,11 @@ from mathutils import Vector
 J = dict(pelvis=0, r_hip=1, r_knee=2, r_ankle=3, l_hip=4, l_knee=5, l_ankle=6, spine=7, thorax=8, neck=9, head=10,
          l_shoulder=11, l_elbow=12, l_wrist=13, r_shoulder=14, r_elbow=15, r_wrist=16)
 
-# CMU bone -> joint it points at
+# CMU bone -> joint it points at. H36M joint 9 sits at the nose, in front of the neck: aiming the neck there bends
+# it forward ~50 degrees (chin on the chest), aiming it at the top of the head tips the face up. The neck aims
+# between the two (head_mid, made below).
 AIM = {
-    "hip": "spine", "abdomen": "thorax", "chest": "thorax", "neck": "neck", "head": "head",
+    "hip": "spine", "abdomen": "thorax", "chest": "thorax", "neck": "head_mid", "head": "head",
     "lCollar": "l_shoulder", "lShldr": "l_elbow", "lForeArm": "l_wrist",
     "rCollar": "r_shoulder", "rShldr": "r_elbow", "rForeArm": "r_wrist",
     "lThigh": "l_knee", "lShin": "l_ankle", "lFoot": "l_toe",
@@ -105,6 +107,7 @@ def main():
         toe = targets[f"{side}_ankle"] + fwd * foot_len
         toe[:, 2] = np.minimum(toe[:, 2], targets[f"{side}_ankle"][:, 2] - 0.3 * foot_len)
         targets[f"{side}_toe"] = toe
+    targets["head_mid"] = (targets["neck"] + targets["head"]) / 2
 
     scene.frame_start, scene.frame_end = 1, n + 1  # frame 1 = rest pose, see below
     scene.render.fps, scene.render.fps_base = int(round(fps)), 1.0
