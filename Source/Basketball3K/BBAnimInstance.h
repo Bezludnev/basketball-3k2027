@@ -7,6 +7,25 @@
 
 class UAnimSequence;
 
+/** Procedural posture laid over the clips (zombie slouch, bite lunge), degrees. */
+struct FBBBodyStyle
+{
+	float SpineLean = 0.f;  // forward
+	float SpineRoll = 0.f;  // to the right
+	float HeadPitch = 0.f;  // chin down
+	float HeadRoll = 0.f;   // ear to the right shoulder
+
+	static FBBBodyStyle Blend(const FBBBodyStyle& A, const FBBBodyStyle& B, float Alpha)
+	{
+		FBBBodyStyle R;
+		R.SpineLean = FMath::Lerp(A.SpineLean, B.SpineLean, Alpha);
+		R.SpineRoll = FMath::Lerp(A.SpineRoll, B.SpineRoll, Alpha);
+		R.HeadPitch = FMath::Lerp(A.HeadPitch, B.HeadPitch, Alpha);
+		R.HeadRoll = FMath::Lerp(A.HeadRoll, B.HeadRoll, Alpha);
+		return R;
+	}
+};
+
 /**
  * Code-only animation for the skeletal player (no AnimBlueprint asset needed):
  *  - Base: two looping sequences blended by a weight (e.g. dribble in place <-> dribble run).
@@ -41,6 +60,9 @@ struct FBBAnimProxy : public FAnimInstanceProxy
 	TArray<uint8> UpperMask; // per compact bone
 	int32 UpperMaskBones = -1;
 
+	FBBBodyStyle Style;
+	void ApplyStyle(FCompactPose& Pose) const;
+
 	// Arm IK (component space), index 0 = left, 1 = right
 	float ArmIKAlpha = 0.f;
 	FVector WristTargetCS[2];
@@ -71,6 +93,9 @@ public:
 
 	/** Two-bone IK for both arms in component space (wrist = hand bone origin). Alpha 0 = pure animation. */
 	void SetArmIK(float Alpha, const FVector& WristL, const FVector& ElbowL, const FVector& WristR, const FVector& ElbowR);
+
+	/** Posture added on top of the clips (before the arm IK). */
+	void SetStyle(const FBBBodyStyle& InStyle) { Style = InStyle; }
 
 	bool IsActionPlaying() const { return Action != nullptr && !bActionStopping; }
 	float GetActionTime() const { return ActionTime; }
@@ -110,6 +135,7 @@ private:
 	float ActionBlendOut = 0.25f;
 	bool bActionStopping = false;
 
+	FBBBodyStyle Style;
 	float ArmIKAlpha = 0.f;
 	FVector WristTargetCS[2];
 	FVector ElbowTargetCS[2];

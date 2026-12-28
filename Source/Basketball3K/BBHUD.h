@@ -4,7 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "BBHUD.generated.h"
 
-/** Canvas HUD: attempts, score dots, power meter, result message, controls. */
+/** Canvas HUD: possessions, points, shot clock, bites, power meter, result message, controls. */
 UCLASS()
 class BASKETBALL3K_API ABBHUD : public AHUD
 {

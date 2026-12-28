@@ -1,17 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BBFigure.h"
 #include "GameFramework/Pawn.h"
 #include "BBShooter.generated.h"
 
 class ABBBall;
 class ABBHoop;
+class ABBZombie;
 class UBBCharacterAnimComponent;
 class UBBMoveSet;
 struct FBBAnimFrameInput;
 class UCameraComponent;
 class USkeletalMeshComponent;
-class UStaticMeshComponent;
 
 enum class EBBShotState : uint8
 {
@@ -19,39 +20,33 @@ enum class EBBShotState : uint8
 	Shooting,  // shot animation before release
 	InFlight,  // ball released, waiting for result
 	Result,    // short pause showing SCORE / MISS
-	GameOver   // all attempts used
+	GameOver   // all possessions used
 };
 
-/**
- * One frame of the procedural body pose. Upper-body values live in the "torso frame":
- * relative to the pelvis, before the forward lean is applied (X = to the hoop, Y = right, Z = up).
- */
-struct FBBPose
+/** Dribble moves: change hands and cut to the other side. */
+enum class EBBHandle : uint8
 {
-	float Pelvis = 0.f;     // pelvis height offset, cm (negative = knees bent)
-	float Lean = 2.f;       // torso forward lean, degrees
-	float FootLift = 0.f;   // both feet off the floor, cm (jump)
-	float HeelLift = 0.f;   // heels up, toes on the floor, cm
-	FVector RWrist = FVector::ZeroVector;  // shooting hand wrist
-	FVector LWrist = FVector::ZeroVector;  // guide hand wrist when it is off the ball
-	float RAngle = 20.f;    // shooting hand finger direction in the X/Z plane, deg (0 = forward, 90 = up, 180 = back)
-	float LAngle = 20.f;
-	float RRoll = 0.f;      // 0 = palm faces the ball from the side, 1 = palm under the ball (set point) / on top (dribble)
-	float LRoll = 0.f;
-	float Sway = 0.f;       // upper body sideways shift, cm (+ = right)
-	float Stance = 0.f;     // extra half-width between the feet, cm
-	float Dribble = 0.f;    // 1 = dribbling arm setup (elbows back and out)
-	float LOnBall = 1.f;    // 1 = guide hand on the ball, 0 = free (LWrist)
+	Crossover,   // in front of the body: quick, but the ball can be knocked away
+	BetweenLegs, // protected, small cut
+	BehindBack   // protected, slow, big cut; fools a defender that only just started to move
+};
 
-	static FBBPose Blend(const FBBPose& A, const FBBPose& B, float Alpha);
+struct FBBHandleSpec
+{
+	float Time;       // hand to hand, seconds
+	float Cut;        // sideways burst, cm/s
+	float BeatSpeed;  // the defender falls when it moves the other way faster than this, cm/s
+	float FreezeTime; // otherwise it hesitates this long, seconds
+	bool bProtected;  // the ball can't be stolen during the move
 };
 
 /**
- * Player: input, movement, dribble/shot rules and the procedural figure built from primitives (fallback when the
- * mannequin is not imported). The skeletal character and the mocap live in UBBCharacterAnimComponent.
- * Xbox gamepad: left stick = move (dribbling), right stick flick left/right = crossover,
- * X (or A) = shoot (timing on the power meter), Menu = restart.
- * Keyboard fallback: WASD = move, Q = crossover, SPACE = shoot, R = restart.
+ * The player's zombie and the rules of the 1-on-1: input, movement, dribble moves, bites, shot clock, shot, score.
+ * The body lives in UBBCharacterAnimComponent (mannequin + mocap) and UBBFigureComponent (primitives), the opponent in
+ * ABBZombie.
+ * Xbox gamepad: left stick = move (dribbling), right stick flick to the free hand = crossover, up = between the legs,
+ * down = behind the back, B = bite, X (or A) = shoot (timing on the power meter), Menu = restart.
+ * Keyboard fallback: WASD = move, Q / E / C = the same three moves, F = bite, SPACE = shoot, R = restart.
  */
 UCLASS()
 class BASKETBALL3K_API ABBShooter : public APawn
@@ -71,8 +66,17 @@ public:
 	EBBShotState GetState() const { return State; }
 	float GetMeter() const;
 	float GetSweetSpot() const { return SweetSpot; }
-	float GetGreenHalfWidth() const { return GreenHalfWidth; }
-	float GetYellowHalfWidth() const { return YellowHalfWidth; }
+	/** The zones shrink when the zombie is in the face. */
+	float GetGreenHalfWidth() const { return GreenHalfWidth / GetContestPenalty(); }
+	float GetYellowHalfWidth() const { return YellowHalfWidth / GetContestPenalty(); }
+	float GetContest() const;
+	int32 GetScore() const { return Score; }
+	float GetShotClock() const { return ShotClock; }
+	int32 GetBitesLeft() const { return BitesLeft; }
+	int32 GetMaxBites() const { return BitesPerPossession; }
+	bool CanBite() const;
+	const ABBZombie* GetZombie() const { return Zombie; }
+	bool IsMessageGood() const { return bMessageGood; }
 	float GetShotDistance() const { return CurrentDistance; }
 	bool IsGamepadActive() const { return bGamepadActive; }
 	const FString& GetMessage() const { return Message; }
@@ -81,8 +85,25 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
-	UPROPERTY(EditAnywhere, Category = "Shot")
+	/** Possessions in a game. */
+	UPROPERTY(EditAnywhere, Category = "Rules")
 	int32 MaxAttempts = 5;
+
+	/** Time to shoot, seconds. */
+	UPROPERTY(EditAnywhere, Category = "Rules")
+	float ShotClockTime = 24.f;
+
+	/** Bites per possession (refilled with the shot clock). */
+	UPROPERTY(EditAnywhere, Category = "Rules")
+	int32 BitesPerPossession = 2;
+
+	/** How long a bitten zombie is out of the play, seconds. */
+	UPROPERTY(EditAnywhere, Category = "Rules")
+	float BiteStunTime = 2.5f;
+
+	/** Shot in the face: the zones on the meter get 1 + this times narrower and the error as much bigger. */
+	UPROPERTY(EditAnywhere, Category = "Rules")
+	float ContestPenalty = 2.5f;
 
 	/** Launch angle, degrees. Higher = rainbow shot, softer entry. */
 	UPROPERTY(EditAnywhere, Category = "Shot")
@@ -124,9 +145,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shot")
 	float MeterSpeed = 1.2f;
 
-	/** Start distance from the rim center on the floor, cm. 420 ~ free throw. */
+	/** Distance from the rim where a possession starts, cm (behind the three-point line). */
 	UPROPERTY(EditAnywhere, Category = "Shot")
-	float ShotDistance = 420.f;
+	float ShotDistance = 800.f;
 
 	/** Running speed while dribbling, cm/s. The CMU dribble takes are walking pace (1.3-1.6 m/s): much faster makes the steps hurried. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
@@ -139,13 +160,12 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Dribble")
 	float DribblePeriodRun = 0.45f;
 
-	/** Crossover bounce (hand to hand in front of the body), seconds. */
+	/** Speed boost after a dribble move: the moment to blow past the defender. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
-	float CrossoverTime = 0.34f;
+	float BurstScale = 1.5f;
 
-	/** Sideways burst on a crossover, cm/s. */
 	UPROPERTY(EditAnywhere, Category = "Dribble")
-	float CrossoverCut = 220.f;
+	float BurstTime = 0.6f;
 
 	/** Stick dead zone and the right-stick deflection that counts as a crossover flick. */
 	UPROPERTY(EditAnywhere, Category = "Input")
@@ -155,7 +175,6 @@ protected:
 	float FlickThreshold = 0.6f;
 
 private:
-	void BuildBody();
 	bool ResolveWorldRefs();
 	void PlaceAtSpot();
 	void HandleInput();
@@ -164,6 +183,14 @@ private:
 	FBBPose DribblePose(FVector& OutBallLocal) const;
 	void StartShot();
 	void ReleaseBall();
+	void StartHandle();
+	void TryBite();
+	void UpdateDefence(float Dt);
+	float GetContestPenalty() const { return 1.f + ContestPenalty * GetContest(); }
+	/** Hand that has the ball: +1 right, -1 left. */
+	float BallSide() const;
+	void ShowMessage(const TCHAR* Text, bool bGood);
+	void StartPossession();
 	void UpdateShot(float Dt);
 	void UpdatePose(float Dt);
 	void SetupSkeletal();
@@ -171,7 +198,7 @@ private:
 	FBBPose ShotPose(float T) const;
 	FBBPose IdlePose() const;
 	void UpdateCamera();
-	void FinishAttempt(bool bWasMade);
+	void FinishPossession(int32 Points, const TCHAR* Text);
 	void ResetGame();
 
 	UPROPERTY(VisibleAnywhere)
@@ -180,8 +207,8 @@ private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UCameraComponent> Camera;
 
-	UPROPERTY()
-	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UBBFigureComponent> Figure;
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USkeletalMeshComponent> Body;
@@ -201,9 +228,19 @@ private:
 	UPROPERTY()
 	TObjectPtr<ABBHoop> Hoop;
 
+	UPROPERTY()
+	TObjectPtr<ABBZombie> Zombie;
+
 	EBBShotState State = EBBShotState::Ready;
 	int32 Attempts = 0;
 	int32 Made = 0;
+	int32 Score = 0;
+	float ShotClock = 24.f;
+	int32 BitesLeft = 2;
+	float BiteTime = -1.f;      // >= 0 while the bite lunge plays
+	float LockedContest = 0.f;  // at the shot button
+	int32 ShotPoints = 2;
+	bool bStolen = false;       // the zombie carries the ball until the next possession
 	TArray<bool> History;
 
 	bool bBallHeld = true;
@@ -220,13 +257,16 @@ private:
 	// Movement / dribble
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	FVector MoveVelocity = FVector::ZeroVector;
-	float CurrentDistance = 420.f;
+	float CurrentDistance = 800.f;
 	float GaitPhase = 0.f;
 	FVector FootOffset[2] = { FVector::ZeroVector, FVector::ZeroVector }; // actor local, Z = step lift
 	float DribbleU = 0.f;       // 0..1 bounce phase, 0 = ball in the hand
 	float DribbleSide = 1.f;    // +1 right hand, -1 left hand
-	bool bCrossover = false;
+	bool bCrossover = false;    // a dribble move is playing
 	bool bCrossRequested = false;
+	EBBHandle Handle = EBBHandle::Crossover;
+	EBBHandle RequestedHandle = EBBHandle::Crossover;
+	float BurstLeft = 0.f;
 	float CrossU = 0.f;
 	bool bRightStickArmed = true;
 	bool bGamepadActive = false;
@@ -243,5 +283,6 @@ private:
 	FVector PrevBallWorld = FVector::ZeroVector;
 
 	FString Message;
+	bool bMessageGood = false;
 	float MessageWorldTime = -100.f;
 };
