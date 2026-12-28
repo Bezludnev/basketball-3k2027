@@ -124,6 +124,43 @@ def predict(model, kp):
     return out.mean(0)
 
 
+# limb bones, parents first: (H36M parent, H36M child, COCO parent, COCO child)
+LIMBS = [(11, 12, 5, 7), (12, 13, 7, 9), (14, 15, 6, 8), (15, 16, 8, 10),
+         (4, 5, 11, 13), (5, 6, 13, 15), (1, 2, 12, 14), (2, 3, 14, 16)]
+
+
+def anchor_2d(j, kp):
+    """
+    The temporal lift damps fast limb motion: measured on a dribble, the hand's sideways swing came out at half of
+    what the 2D keypoints show. With a near-level camera the image plane is what we see best, so rebuild the arms
+    and legs from the 2D: each bone keeps its lifted length, takes its image-plane offset (x, y) from the 2D
+    keypoints, and only its depth (z) from the lift: |z| = sqrt(L^2 - x^2 - y^2), with the lift's sign.
+    The scale from pixels to metres is per frame: a bone in the image is never longer than the bone, so
+    length / image length is an upper bound of the scale for every bone, and the bone lying flattest in the image
+    gives the tightest one. Take the smallest of those per frame and smooth it over time.
+    """
+    j = j.copy()
+    ratios = []
+    for hp, hc, cp, cc in LIMBS + [(11, 14, 5, 6), (1, 4, 11, 12)]:
+        L = np.median(np.linalg.norm(j[:, hc] - j[:, hp], axis=1))
+        ratios.append(L / np.maximum(np.linalg.norm(kp[:, cc] - kp[:, cp], axis=1), 1e-3))
+    s = gaussian_filter1d(np.min(ratios, axis=0), 8.0, mode="nearest")
+    clipped = 0
+    for hp, hc, cp, cc in LIMBS:
+        L = np.median(np.linalg.norm(j[:, hc] - j[:, hp], axis=1))
+        dz_lift = j[:, hc, 2] - j[:, hp, 2]
+        dxy = (kp[:, cc] - kp[:, cp]) * s[:, None]
+        n = np.linalg.norm(dxy, axis=1)
+        over = n > L
+        clipped += int(over.sum())
+        dxy[over] *= (L / n[over])[:, None]
+        dz = np.sign(dz_lift) * np.sqrt(np.maximum(L * L - (dxy ** 2).sum(1), 0.0))
+        j[:, hc, :2] = j[:, hp, :2] + dxy
+        j[:, hc, 2] = j[:, hp, 2] + dz
+    print(f"limbs anchored to the 2D keypoints ({clipped} bone samples longer than the bone, clipped)")
+    return j
+
+
 def to_world(j, pitch=None, camera_axes=False):
     """
     Camera space (x right, y down, z forward) -> Z-up world facing +Y, floor at z = 0.
@@ -282,6 +319,8 @@ def main():
                    help="move the body over the floor: from the planted feet (steps), or from the person's size "
                         "and place in the image (running to / from a still camera); default in place")
     p.add_argument("--fov", type=float, default=50.0, help="camera vertical field of view, degrees (--root-motion camera)")
+    p.add_argument("--anchor-2d", action=argparse.BooleanOptionalAction, default=True,
+                   help="take the arms' and legs' image-plane motion from the 2D keypoints (the lift damps it)")
     p.add_argument("--max-lean", type=float, default=0.0,
                    help="turn the upper body back to at most this forward lean, degrees (0 = off)")
     p.add_argument("--head-up", type=float, default=50.0,
@@ -317,6 +356,8 @@ def main():
     model.load_state_dict(ck["model_pos"])
     model.eval()
     j = predict(model, norm.astype(np.float32))
+    if a.anchor_2d:
+        j = anchor_2d(j, kp)
     world, rot = to_world(j, a.pitch, camera_axes=a.root_motion == "camera")
     if a.smooth > 0:
         world = gaussian_filter1d(world, a.smooth, axis=0, mode="nearest")
