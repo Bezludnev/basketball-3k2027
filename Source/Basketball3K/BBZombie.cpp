@@ -54,7 +54,7 @@ void ABBZombie::BeginPlay()
 	}
 }
 
-void ABBZombie::Reset(const FVector& Location, const FVector& LookAt)
+void ABBZombie::StartPossession(const FVector& Location, const FVector& LookAt)
 {
 	SetActorLocationAndRotation(Location, FRotator(0.f, (LookAt - Location).Rotation().Yaw, 0.f));
 	SeenPlayer = LookAt;

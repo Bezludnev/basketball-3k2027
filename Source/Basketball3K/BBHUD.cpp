@@ -13,6 +13,14 @@ void ABBHUD::DrawCentered(const FString& Text, float CenterX, float Y, const FLi
 	DrawText(Text, Color, CenterX - W * 0.5f, Y, Font, Scale);
 }
 
+void ABBHUD::DrawBacking(const FString& Text, float CenterX, float Y, UFont* Font, float Scale)
+{
+	float W = 0.f, H = 0.f;
+	GetTextSize(Text, W, H, Font, Scale);
+	const float Pad = 0.35f * H;
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), CenterX - W * 0.5f - 2.f * Pad, Y - Pad * 0.5f, W + 4.f * Pad, H + Pad);
+}
+
 void ABBHUD::DrawHUD()
 {
 	Super::DrawHUD();
@@ -100,6 +108,10 @@ void ABBHUD::DrawHUD()
 		const FString Hint = bCovered ? FString(TEXT("COVERED! Shake the zombie off or bite it")) : State == EBBShotState::Ready
 			? (S->IsGamepadActive() ? TEXT("Press X when the marker is in the GREEN zone") : TEXT("Press SPACE when the marker is in the GREEN zone"))
 			: TEXT(" ");
+		if (State == EBBShotState::Ready)
+		{
+			DrawBacking(Hint, SW * 0.5f, Y0 - 50 * U, Big, 1.1f * U); // the court is almost white
+		}
 		DrawCentered(Hint, SW * 0.5f, Y0 - 50 * U, bCovered ? FLinearColor(1.f, 0.45f, 0.3f) : FLinearColor::White, Big, 1.1f * U);
 	}
 
@@ -124,5 +136,6 @@ void ABBHUD::DrawHUD()
 	const TCHAR* Controls = S->IsGamepadActive()
 		? TEXT("Left stick - move    Right stick: side - crossover, up - between legs, down - behind back    B - bite    X - shoot    Menu - restart")
 		: TEXT("WASD - move    Q - crossover    E - between legs    C - behind back    F - bite    SPACE - shoot    R - restart    (Xbox gamepad supported)");
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 0.f, SH - 52 * U, SW, 52 * U);
 	DrawText(Controls, FLinearColor(0.9f, 0.9f, 0.9f, 0.8f), 24 * U, SH - 44 * U, Small, 1.5f * U);
 }

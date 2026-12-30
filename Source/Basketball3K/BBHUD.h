@@ -15,4 +15,6 @@ public:
 
 private:
 	void DrawCentered(const FString& Text, float CenterX, float Y, const FLinearColor& Color, class UFont* Font, float Scale);
+	/** Dark plate under a DrawCentered text with the same arguments. */
+	void DrawBacking(const FString& Text, float CenterX, float Y, UFont* Font, float Scale);
 };

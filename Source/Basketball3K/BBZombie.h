@@ -42,7 +42,7 @@ public:
 	ABBZombie();
 
 	/** New possession: on its feet at Location, looking at LookAt. */
-	void Reset(const FVector& Location, const FVector& LookAt);
+	void StartPossession(const FVector& Location, const FVector& LookAt);
 
 	/** One frame. Returns true when it knocks the ball away. */
 	bool Advance(float Dt, const FBBAttackView& View);

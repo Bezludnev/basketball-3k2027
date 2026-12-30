@@ -791,7 +791,7 @@ void ABBShooter::StartPossession()
 	if (Hoop && Zombie)
 	{
 		const FVector Me = GetActorLocation();
-		Zombie->Reset(Me + GetActorForwardVector().GetSafeNormal2D() * 250.f, Me);
+		Zombie->StartPossession(Me + GetActorForwardVector().GetSafeNormal2D() * 250.f, Me);
 	}
 }
 
