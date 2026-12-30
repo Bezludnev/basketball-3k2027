@@ -33,7 +33,6 @@ namespace
 		return T < 0.f ? 0.f : FMath::SmoothStep(0.f, BiteHit, T) * (1.f - FMath::SmoothStep(BiteHit + 0.05f, BiteLength, T));
 	}
 
-	const FVector CameraOffset(-560.f, 240.f, 250.f); // far enough to see the whole body and the dribble
 
 	const FLinearColor PlayerSkin(0.3f, 0.5f, 0.3f);
 	const FLinearColor PlayerEyes(1.f, 0.8f, 0.1f);
@@ -159,8 +158,6 @@ ABBShooter::ABBShooter()
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Root);
-	Camera->SetRelativeLocation(CameraOffset);
-	Camera->SetFieldOfView(70.f);
 	Camera->bUsePawnControlRotation = false;
 
 	// UE5 mannequin faces +Y: rotate so it faces the actor's +X (towards the hoop)
@@ -224,7 +221,7 @@ FBBAnimFrameInput ABBShooter::MakeAnimInput(float JumpLift) const
 	In.BallLocal = LastBallLocal;
 
 	// Zombie posture: slouched, head hanging to one side. Straightens up for the shot, dives forward for a bite.
-	const float Loose = In.bShooting ? 0.25f : 1.f;
+	const float Loose = Slouch * (In.bShooting ? 0.25f : 1.f);
 	const float BiteK = BiteCurve(BiteTime);
 	In.Style.SpineLean = 7.f * Loose + 30.f * BiteK;
 	In.Style.SpineRoll = 4.f * Loose * FMath::Sin(IdleClock * 1.9f);
@@ -1048,7 +1045,8 @@ void ABBShooter::UpdateCamera()
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Me = GetActorLocation();
 	// Follows the player at a fixed offset, but stays inside the room
-	FVector Eye = GetActorTransform().TransformPosition(CameraOffset);
+	const FVector Offset = FRotator(0.f, CameraOrbit, 0.f).RotateVector(FVector(-CameraDistance, CameraSide, CameraHeight));
+	FVector Eye = GetActorTransform().TransformPosition(Offset);
 	if (bInGym)
 	{
 		const FTransform& Court = Hoop->GetActorTransform();
@@ -1056,7 +1054,10 @@ void ABBShooter::UpdateCamera()
 	}
 	Camera->SetWorldLocation(Eye);
 
-	FVector LookAt = FMath::Lerp(Me, Rim, 0.3f);
-	LookAt.Z = 160.f + Me.Z;
+	// Seen from the side or the front the rim is out of the picture: look at the player
+	const float Ahead = CameraLookAhead * FMath::Max(FMath::Cos(FMath::DegreesToRadians(CameraOrbit)), 0.f);
+	FVector LookAt = FMath::Lerp(Me, Rim, Ahead);
+	LookAt.Z = CameraLookHeight + Me.Z;
 	Camera->SetWorldRotation((LookAt - Camera->GetComponentLocation()).Rotation());
+	Camera->SetFieldOfView(CameraFov);
 }

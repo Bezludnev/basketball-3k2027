@@ -6,5 +6,6 @@ public class Basketball3K : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "PhysicsCore", "AnimationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" }); // settings panel
 	}
 }

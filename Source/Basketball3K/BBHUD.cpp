@@ -1,10 +1,16 @@
 #include "BBHUD.h"
 
 #include "BBShooter.h"
+#include "BBTuningPanel.h"
 #include "BBZombie.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+
+ABBHUD::ABBHUD()
+{
+	Tuning = CreateDefaultSubobject<UBBTuningPanel>(TEXT("Tuning"));
+}
 
 void ABBHUD::DrawCentered(const FString& Text, float CenterX, float Y, const FLinearColor& Color, UFont* Font, float Scale)
 {
@@ -134,8 +140,8 @@ void ABBHUD::DrawHUD()
 
 	// --- Controls ---
 	const TCHAR* Controls = S->IsGamepadActive()
-		? TEXT("Left stick - move    Right stick: side - crossover, up - between legs, down - behind back    B - bite    X - shoot    Menu - restart")
-		: TEXT("WASD - move    Q - crossover    E - between legs    C - behind back    F - bite    SPACE - shoot    R - restart    (Xbox gamepad supported)");
+		? TEXT("Left stick - move    Right stick: side - crossover, up - between legs, down - behind back    B - bite    X - shoot    Menu - restart    View - settings")
+		: TEXT("WASD - move    Q - crossover    E - between legs    C - behind back    F - bite    SPACE - shoot    R - restart    Tab - settings    (Xbox gamepad supported)");
 	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 0.f, SH - 52 * U, SW, 52 * U);
 	DrawText(Controls, FLinearColor(0.9f, 0.9f, 0.9f, 0.8f), 24 * U, SH - 44 * U, Small, 1.5f * U);
 }

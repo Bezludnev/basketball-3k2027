@@ -58,6 +58,9 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** New game from the first possession. */
+	void ResetGame();
+
 	// --- read by the HUD ---
 	int32 GetAttempts() const { return Attempts; }
 	int32 GetMade() const { return Made; }
@@ -75,7 +78,7 @@ public:
 	int32 GetBitesLeft() const { return BitesLeft; }
 	int32 GetMaxBites() const { return BitesPerPossession; }
 	bool CanBite() const;
-	const ABBZombie* GetZombie() const { return Zombie; }
+	ABBZombie* GetZombie() const { return Zombie; }
 	bool IsMessageGood() const { return bMessageGood; }
 	float GetShotDistance() const { return CurrentDistance; }
 	bool IsGamepadActive() const { return bGamepadActive; }
@@ -127,6 +130,36 @@ protected:
 	/** Animations to use. Empty = the defaults of UBBMoveSet. -MoveSet=/Game/... on the command line overrides it. */
 	UPROPERTY(EditAnywhere, Category = "Character")
 	TSoftObjectPtr<UBBMoveSet> MoveSetAsset;
+
+	/** How much of a zombie the posture is: 0 = straight, 1 = slouched with the head hanging. */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	float Slouch = 1.f;
+
+	/** Camera behind the player, cm: far enough to see the whole body and the dribble. */
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraDistance = 560.f;
+
+	/** To the right of the player, cm. */
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraSide = 240.f;
+
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraHeight = 250.f;
+
+	/** Turns the camera around the player, degrees (180 = from the front). */
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraOrbit = 0.f;
+
+	/** Height of the point the camera looks at, cm. */
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraLookHeight = 160.f;
+
+	/** Where the camera looks: 0 = at the player, 1 = at the rim. */
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraLookAhead = 0.3f;
+
+	UPROPERTY(EditAnywhere, Category = "Camera")
+	float CameraFov = 70.f;
 
 	/** Cross-fade time between idle / shot / catch poses, seconds. */
 	UPROPERTY(EditAnywhere, Category = "Animation")
@@ -199,7 +232,6 @@ private:
 	FBBPose IdlePose() const;
 	void UpdateCamera();
 	void FinishPossession(int32 Points, const TCHAR* Text);
-	void ResetGame();
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> Root;
