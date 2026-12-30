@@ -266,6 +266,7 @@ void FBBAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 	Action = I->Action;
 	ActionTime = FMath::Min(I->ActionTime, SeqLength(I->Action));
 	ActionWeight = FMath::SmoothStep(0.f, 1.f, I->ActionWeight);
+	Style = I->Style;
 	ArmIKAlpha = I->ArmIKAlpha;
 	Fixes = I->ClipFixes;
 	Upper = I->Upper;
@@ -275,6 +276,46 @@ void FBBAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 	{
 		WristTargetCS[i] = I->WristTargetCS[i];
 		ElbowTargetCS[i] = I->ElbowTargetCS[i];
+	}
+}
+
+void FBBAnimProxy::ApplyStyle(FCompactPose& Pose) const
+{
+	// Component space: the mannequin faces +Y, its right is -X. Forward = -X rotation, to the right = -Y rotation.
+	auto Turn = [](float Forward, float Right)
+	{
+		return FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-Right)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-Forward));
+	};
+	const FBoneContainer& BC = Pose.GetBoneContainer();
+	auto Rotate = [&Pose, &BC](const TCHAR* Bone, const FQuat& Delta)
+	{
+		const int32 Mesh = BC.GetPoseBoneIndexForBoneName(FName(Bone));
+		const FCompactPoseBoneIndex B = Mesh != INDEX_NONE ? BC.MakeCompactPoseIndex(FMeshPoseBoneIndex(Mesh)) : FCompactPoseBoneIndex(INDEX_NONE);
+		if (!B.IsValid() || B.GetInt() == 0)
+		{
+			return;
+		}
+		FQuat Parent = FQuat::Identity;
+		for (FCompactPoseBoneIndex P = BC.GetParentBoneIndex(B); P.IsValid(); P = P.GetInt() == 0 ? FCompactPoseBoneIndex(INDEX_NONE) : BC.GetParentBoneIndex(P))
+		{
+			Parent = Pose[P].GetRotation() * Parent;
+		}
+		Parent.Normalize();
+		Pose[B].SetRotation((Parent.Inverse() * Delta * Parent * Pose[B].GetRotation()).GetNormalized());
+	};
+
+	if (!FMath::IsNearlyZero(Style.SpineLean, 0.01f) || !FMath::IsNearlyZero(Style.SpineRoll, 0.01f))
+	{
+		// Split over two spine bones: a hunch, not a hinge at the hips
+		const FQuat Half = Turn(Style.SpineLean * 0.5f, Style.SpineRoll * 0.5f);
+		Rotate(TEXT("spine_01"), Half);
+		Rotate(TEXT("spine_03"), Half);
+	}
+	if (!FMath::IsNearlyZero(Style.HeadPitch, 0.01f) || !FMath::IsNearlyZero(Style.HeadRoll, 0.01f))
+	{
+		const FQuat Half = Turn(Style.HeadPitch * 0.5f, Style.HeadRoll * 0.5f);
+		Rotate(TEXT("neck_01"), Half);
+		Rotate(TEXT("head"), Half);
 	}
 }
 
@@ -348,6 +389,8 @@ bool FBBAnimProxy::Evaluate(FPoseContext& Output)
 		FAnimationRuntime::BlendTwoPosesTogether(FAnimationPoseData(PoseAct), FAnimationPoseData(PoseBase), ActionWeight, OutData);
 		Output.Pose.NormalizeRotations();
 	}
+
+	ApplyStyle(Output.Pose);
 
 	if (ArmIKAlpha > 0.001f)
 	{

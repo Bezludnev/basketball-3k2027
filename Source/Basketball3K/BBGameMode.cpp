@@ -41,10 +41,10 @@ void ABBGameMode::SpawnEnvironment()
 	World->SpawnActor<ABBCourt>(FVector::ZeroVector, FRotator::ZeroRotator);
 	World->SpawnActor<ABBHoop>(FVector::ZeroVector, FRotator::ZeroRotator);
 
-	// Lighting only if the map has none (the default map is empty).
+	// Lighting only if the map has none (the default map is empty). Low sun: long shadows, zombie dusk.
 	if (!TActorIterator<ADirectionalLight>(World))
 	{
-		if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0.f, 0.f, 1000.f), FRotator(-42.f, 35.f, 0.f)))
+		if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0.f, 0.f, 1000.f), FRotator(-14.f, 35.f, 0.f)))
 		{
 			if (UDirectionalLightComponent* L = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
 			{

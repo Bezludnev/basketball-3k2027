@@ -82,6 +82,11 @@ bool UBBCharacterAnimComponent::AnalyseDribble(UAnimSequence* Seq, FVector2D Win
 		}
 	}
 	Out.Speed = Out.Velocity.Size2D();
+	Out.HandBias = 0.f;
+	for (const FBBContact& C : Out.Contacts)
+	{
+		Out.HandBias += (C.Hand == 1 ? 1.f : -1.f) / Out.Contacts.Num();
+	}
 	if (UBBAnimInstance* AI = GetAnim())
 	{
 		AI->SetClipFix(Seq, Fix); // one fix per clip: a clip used with two windows gets the last one
@@ -137,13 +142,28 @@ void UBBCharacterAnimComponent::SetupMocap()
 			*MoveSet->Dribble.ToString(), *MoveSet->Shot.ToString());
 		return;
 	}
+	StandClip.bInPlace = true;
 	Dribbles.Add(StandClip);
+	FBBDribbleClip StandMirror;
+	if (AnalyseDribble(Stand, MoveSet->DribbleWindow, true, StandMirror))
+	{
+		StandMirror.bInPlace = true;
+		Dribbles.Add(StandMirror);
+	}
 	for (const FBBDribbleMove& M : MoveSet->DribbleMoves)
 	{
 		FBBDribbleClip Move;
 		if (AnalyseDribble(M.Clip.LoadSynchronous(), M.Window, M.bMirror, Move) && Move.Speed > 20.f)
 		{
 			Dribbles.Add(Move);
+			// The same move with the ball in the other hand, unless the move set lists it itself
+			const bool bListed = MoveSet->DribbleMoves.ContainsByPredicate([&M](const FBBDribbleMove& O)
+				{ return O.Clip == M.Clip && O.Window == M.Window && O.bMirror != M.bMirror; });
+			FBBDribbleClip Mirrored;
+			if (!bListed && AnalyseDribble(M.Clip.LoadSynchronous(), M.Window, !M.bMirror, Mirrored))
+			{
+				Dribbles.Add(Mirrored);
+			}
 		}
 		else
 		{
@@ -191,7 +211,7 @@ void UBBCharacterAnimComponent::SetupMocap()
 	Prev = INDEX_NONE;
 	CurTime = Dribbles[0].Start;
 	Fade = 1.f;
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap dribble: %d clip(s) (1 in place + %d moving)"), Dribbles.Num(), Dribbles.Num() - 1);
+	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Mocap dribble: %d clips including the mirrored ones"), Dribbles.Num());
 }
 
 UBBAnimInstance* UBBCharacterAnimComponent::GetAnim() const
@@ -203,18 +223,26 @@ int32 UBBCharacterAnimComponent::PickDribbleClip(const FBBAnimFrameInput& In) co
 {
 	const float Speed = In.LocalVelocity.Size2D();
 	// Hysteresis: start moving clips a bit above the threshold, stop a bit below
-	const float Threshold = MoveSet->DribbleMoveMinSpeed * (Cur == 0 ? 1.1f : 0.7f);
-	if (Dribbles.Num() < 2 || Speed < Threshold)
+	const float Threshold = MoveSet->DribbleMoveMinSpeed * (Dribbles[Cur].bInPlace ? 1.1f : 0.7f);
+	const bool bHasMoving = Dribbles.ContainsByPredicate([](const FBBDribbleClip& C) { return !C.bInPlace; });
+	const float Side = In.DribbleSide >= 0.f ? 1.f : -1.f;
+	if (!bHasMoving || Speed < Threshold)
 	{
-		return 0;
+		const int32 SameHand = Dribbles.IndexOfByPredicate([Side](const FBBDribbleClip& C) { return C.bInPlace && C.HandBias * Side > 0.f; });
+		return SameHand != INDEX_NONE ? SameHand : 0;
 	}
 	const FVector Dir = In.LocalVelocity.GetSafeNormal2D();
-	int32 Best = Cur != 0 ? Cur : 1;
-	float BestDot = -2.f;
-	for (int32 i = 1; i < Dribbles.Num(); ++i)
+	int32 Best = Cur;
+	float BestDot = -100.f;
+	for (int32 i = 0; i < Dribbles.Num(); ++i)
 	{
+		if (Dribbles[i].bInPlace)
+		{
+			continue;
+		}
 		// Direction first, then the clip whose own speed is closest (less time-stretching)
 		float Dot = FVector::DotProduct(Dir, Dribbles[i].Velocity.GetSafeNormal2D()) - FMath::Abs(Speed - Dribbles[i].Speed) / 800.f;
+		Dot += 0.2f * Side * Dribbles[i].HandBias; // the ball stays in its hand when a clip for it travels the same way
 		if (i == Cur)
 		{
 			Dot += 0.15f; // keep the current clip unless another one clearly fits better
@@ -293,6 +321,39 @@ void UBBCharacterAnimComponent::SwitchDribble(int32 NewClip)
 	bReblendBall = true;
 }
 
+void UBBCharacterAnimComponent::ResumeDribble(const FBBAnimFrameInput& In)
+{
+	// After a procedural crossover the ball is in In.DribbleSide's hand: continue from a contact of that hand
+	SwitchDribble(PickDribbleClip(In));
+	const int32 Hand = In.DribbleSide >= 0.f ? 1 : 0;
+	for (const FBBContact& C : Dribbles[Cur].Contacts)
+	{
+		if (C.Hand == Hand)
+		{
+			CurTime = C.Start;
+			break;
+		}
+	}
+}
+
+float UBBCharacterAnimComponent::GetBallSide() const
+{
+	if (!Dribbles.IsValidIndex(Cur) || Dribbles[Cur].Contacts.Num() == 0)
+	{
+		return 1.f;
+	}
+	const TArray<FBBContact>& Contacts = Dribbles[Cur].Contacts;
+	const FBBContact* Last = &Contacts.Last(); // released in the previous loop
+	for (const FBBContact& C : Contacts)
+	{
+		if (C.Start <= CurTime)
+		{
+			Last = &C;
+		}
+	}
+	return Last->Hand == 1 ? 1.f : -1.f;
+}
+
 float UBBCharacterAnimComponent::IdleTime() const
 {
 	const float Len = AnimIdle ? AnimIdle->GetPlayLength() : 1.f;
@@ -323,6 +384,7 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 	const FVector& LocalVel = In.LocalVelocity;
 	const float Speed = LocalVel.Size2D();
 	IdleClock += Dt;
+	AI->SetStyle(In.Style);
 
 	if (bMocap)
 	{
@@ -330,7 +392,12 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 
 		// --- Dribble clips drive the whole body (in place / on the move), each with its own clock ---
 		SinceSwitch += Dt;
-		if (!In.bShooting)
+		if (bPrevProceduralBall && !In.bProceduralBall && In.bDribbling)
+		{
+			ResumeDribble(In);
+		}
+		bPrevProceduralBall = In.bProceduralBall;
+		if (!In.bShooting && !In.bProceduralBall)
 		{
 			const int32 Want = PickDribbleClip(In);
 			if (Want != Cur && SinceSwitch > 0.3f)
@@ -339,7 +406,7 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 			}
 		}
 		// Steps match the ground speed on the move; the dribble in place keeps its own rhythm
-		CurRate = Cur == 0 ? 1.f : FMath::Clamp(Speed / FMath::Max(Dribbles[Cur].Speed, 1.f), MoveSet->DribbleMinRate, MoveSet->DribbleMaxRate);
+		CurRate = Dribbles[Cur].bInPlace ? 1.f : FMath::Clamp(Speed / FMath::Max(Dribbles[Cur].Speed, 1.f), MoveSet->DribbleMinRate, MoveSet->DribbleMaxRate);
 		CurTime += Dt * CurRate;
 		const float Blend = MoveSet->DribbleSwitchBlend;
 		if (CurTime >= Dribbles[Cur].End - Blend * CurRate && Fade >= 1.f)
@@ -364,7 +431,7 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 		const float PrevWeight = PrevSeq ? 1.f - FMath::SmoothStep(0.f, 1.f, Fade) : 0.f;
 
 		// Without the ball, standing: the idle (CMU has no empty-handed idle). Cross-faded in and out.
-		const bool bIdle = !In.bBallHeld && Cur == 0;
+		const bool bIdle = !In.bBallHeld && Dribbles[Cur].bInPlace;
 		IdleWeight = FMath::FInterpConstantTo(IdleWeight, bIdle ? 1.f : 0.f, Dt, 1.f / 0.3f);
 		const float IdleW = FMath::SmoothStep(0.f, 1.f, IdleWeight);
 		if (IdleW >= 0.999f)
@@ -380,7 +447,7 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 			AI->SetBaseAt(C.Seq, CurTime, PrevSeq, PrevTime, PrevWeight, C.bMirror, bPrevMirror);
 		}
 		// Without the ball on the move: legs from the moving dribble, arms from the idle
-		const bool bEmptyHandsMoving = !In.bBallHeld && Cur != 0;
+		const bool bEmptyHandsMoving = !In.bBallHeld && !Dribbles[Cur].bInPlace;
 		AI->SetUpper(bEmptyHandsMoving ? AnimIdle.Get() : nullptr, IdleTime(), bEmptyHandsMoving ? 1.f : 0.f);
 	}
 	else
@@ -402,9 +469,9 @@ void UBBCharacterAnimComponent::UpdateBody(float Dt, const FBBAnimFrameInput& In
 		AI->SetBase(AnimIdle, Jog, Jog ? K : 0.f, Rate);
 	}
 
-	// Arms: IK to the procedural hands (ball handling) while we have the ball or shoot (not needed with mocap)
-	const float Target = (!bMocap && (In.bBallHeld || In.bShooting)) ? 1.f : 0.f;
-	ArmIKAlpha = FMath::FInterpTo(ArmIKAlpha, Target, Dt, 8.f);
+	// Arms: IK to the procedural hands while we have the ball or shoot (mocap needs it only on request)
+	const float Target = (In.bProceduralArms || (!bMocap && (In.bBallHeld || In.bShooting))) ? 1.f : 0.f;
+	ArmIKAlpha = FMath::FInterpTo(ArmIKAlpha, Target, Dt, bMocap && Target > 0.f ? 20.f : 8.f);
 	if (ArmIKAlpha < 0.001f)
 	{
 		ArmIKAlpha = 0.f;
@@ -523,6 +590,11 @@ void UBBCharacterAnimComponent::UpdateBall(float Dt, ABBBall* Ball, const FBBAni
 		return;
 	}
 
+	if (In.bProceduralBall != bBallWasProcedural)
+	{
+		bReblendBall = true;
+		bBallWasProcedural = In.bProceduralBall;
+	}
 	if (!bPrevHeld || bReblendBall)
 	{
 		// Ball comes back into the hands (after a shot) or the dribble clip changed: blend from where it is
@@ -547,6 +619,11 @@ void UBBCharacterAnimComponent::UpdateBall(float Dt, ABBBall* Ball, const FBBAni
 			bHaveContactBall = false;
 		}
 		Target = ShotHoldBallWorld();
+	}
+	else if (In.bProceduralBall)
+	{
+		Target = Body->GetOwner()->GetActorTransform().TransformPosition(In.BallLocal);
+		bHaveContactBall = false;
 	}
 	else
 	{
@@ -583,7 +660,7 @@ void UBBCharacterAnimComponent::UpdateBall(float Dt, ABBBall* Ball, const FBBAni
 		}
 	}
 
-	BallFromAlpha = FMath::Min(BallFromAlpha + Dt / 0.25f, 1.f);
+	BallFromAlpha = FMath::Min(BallFromAlpha + Dt / (In.bProceduralBall ? 0.1f : 0.25f), 1.f);
 	const FVector BallW = FMath::Lerp(BallFromWorld, Target, FMath::SmoothStep(0.f, 1.f, BallFromAlpha));
 	if (BallW.ContainsNaN() || Target.ContainsNaN())
 	{

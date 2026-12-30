@@ -2,12 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "BBAnimInstance.h"
 #include "BBClipAnalysis.h"
 #include "BBCharacterAnimComponent.generated.h"
 
 class ABBBall;
 class UAnimSequence;
-class UBBAnimInstance;
 class UBBMoveSet;
 class USkeletalMeshComponent;
 
@@ -19,6 +19,13 @@ struct FBBAnimFrameInput
 	bool bBallHeld = true;
 	bool bShooting = false;   // the shot animation is playing
 	bool bDribbling = false;  // ball in the hands, ready to shoot, not shooting
+	float DribbleSide = 1.f;  // hand that should handle the ball: +1 right, -1 left
+	/** Arms follow the wrist/elbow targets even when mocap drives the body (crossovers, zombie arms). */
+	bool bProceduralArms = false;
+	/** The held ball follows BallLocal instead of the clip's contacts (crossovers). */
+	bool bProceduralBall = false;
+	FVector BallLocal = FVector::ZeroVector; // actor space
+	FBBBodyStyle Style;
 	float JumpLift = 0.f;     // procedural jump height, cm (ignored when mocap drives the body)
 };
 
@@ -46,6 +53,8 @@ struct FBBDribbleClip
 	float Start = 0.f;  // loop window in clip time
 	float End = 1.f;
 	bool bMirror = false; // played left/right mirrored
+	bool bInPlace = false;
+	float HandBias = 0.f; // whose hand has the ball: +1 only right, -1 only left, 0 = both
 	TArray<FBBContact> Contacts;            // inside the window, clip time (hands already swapped when mirrored)
 	FVector Velocity = FVector::ZeroVector; // average floor travel, actor space, cm/s
 	float Speed = 0.f;
@@ -75,6 +84,8 @@ public:
 	bool IsSkeletal() const { return bSkeletal; }
 	/** Mocap dribble + shot available: the clips drive the arms and the ball. */
 	bool HasMocap() const { return bMocap; }
+	/** Hand that has (or last had) the ball in the current clip: +1 right, -1 left. */
+	float GetBallSide() const;
 	bool HasLayup() const { return bMocap && McLayup != nullptr; }
 	const UBBMoveSet* GetMoveSet() const { return MoveSet; }
 
@@ -101,6 +112,7 @@ private:
 	FVector MeshToActor(const FVector& V) const;
 	int32 PickDribbleClip(const FBBAnimFrameInput& In) const;
 	void SwitchDribble(int32 NewClip);
+	void ResumeDribble(const FBBAnimFrameInput& In);
 	void UpdateShotFacing();
 	float IdleTime() const;
 
@@ -130,7 +142,8 @@ private:
 	bool bMocap = false;
 	float ArmIKAlpha = 1.f;
 
-	// Dribble clips: [0] = in place, then the moving ones
+	// Dribble clips: every clip is there twice, as captured and mirrored, so both hands have all the moves.
+	// [0] = in place
 	TArray<FBBDribbleClip> Dribbles;
 	int32 Cur = 0;            // clip that drives the body and the ball
 	int32 Prev = INDEX_NONE;  // clip fading out after a switch
@@ -169,4 +182,6 @@ private:
 	FVector BallFromWorld = FVector::ZeroVector; // blend start when the ball (re)enters the hands
 	float BallFromAlpha = 1.f;
 	bool bPrevHeld = false;
+	bool bPrevProceduralBall = false; // seen by UpdateBody
+	bool bBallWasProcedural = false;  // seen by UpdateBall
 };
