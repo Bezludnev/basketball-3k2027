@@ -1,0 +1,354 @@
+{
+ "Backboard glass": {
+  "alpha": 0.16,
+  "color": [
+   0.8,
+   0.9,
+   0.95
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.04
+ },
+ "Board line": {
+  "alpha": 1.0,
+  "color": [
+   0.9,
+   0.9,
+   0.9
+  ],
+  "emission": [
+   0.9,
+   0.9,
+   0.9
+  ],
+  "emission_strength": 0.15,
+  "metallic": 0.0,
+  "roughness": 0.5
+ },
+ "Ceiling": {
+  "alpha": 1.0,
+  "color": [
+   0.12,
+   0.125,
+   0.135
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.9
+ },
+ "Ceiling steel": {
+  "alpha": 1.0,
+  "color": [
+   0.1,
+   0.105,
+   0.115
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.5,
+  "roughness": 0.45
+ },
+ "City facade": {
+  "alpha": 1.0,
+  "color": [
+   0.72,
+   0.82,
+   0.92
+  ],
+  "emission": [
+   0.72,
+   0.82,
+   0.92
+  ],
+  "emission_strength": 0.95,
+  "metallic": 0.0,
+  "roughness": 0.6
+ },
+ "Hoop base": {
+  "alpha": 1.0,
+  "color": [
+   0.022,
+   0.022,
+   0.025
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.3,
+  "roughness": 0.38
+ },
+ "Hoop pad": {
+  "alpha": 1.0,
+  "color": [
+   0.62,
+   0.075,
+   0.035
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.5
+ },
+ "Lamp light": {
+  "alpha": 1.0,
+  "color": [
+   1.0,
+   0.86,
+   0.68
+  ],
+  "emission": [
+   1.0,
+   0.86,
+   0.68
+  ],
+  "emission_strength": 14.0,
+  "metallic": 0.0,
+  "roughness": 0.5
+ },
+ "Lamp shell": {
+  "alpha": 1.0,
+  "color": [
+   0.03,
+   0.03,
+   0.033
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.4,
+  "roughness": 0.35
+ },
+ "M_BallLeather": {
+  "alpha": 1.0,
+  "color": [
+   0.85,
+   0.28,
+   0.04
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.75
+ },
+ "M_BallSeam": {
+  "alpha": 1.0,
+  "color": [
+   0.02,
+   0.02,
+   0.02
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.6
+ },
+ "Machine shell": {
+  "alpha": 1.0,
+  "color": [
+   0.72,
+   0.74,
+   0.77
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.32
+ },
+ "Machine trim": {
+  "alpha": 1.0,
+  "color": [
+   0.09,
+   0.12,
+   0.17
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.4
+ },
+ "Net": {
+  "alpha": 1.0,
+  "color": [
+   0.86,
+   0.86,
+   0.84
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.8
+ },
+ "Net dark": {
+  "alpha": 1.0,
+  "color": [
+   0.012,
+   0.012,
+   0.014
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.9
+ },
+ "Oak slats": {
+  "alpha": 1.0,
+  "color": [
+   0.33,
+   0.19,
+   0.095
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.5
+ },
+ "Rim": {
+  "alpha": 1.0,
+  "color": [
+   0.8,
+   0.12,
+   0.02
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.4,
+  "roughness": 0.32
+ },
+ "Wall band": {
+  "alpha": 1.0,
+  "color": [
+   0.535,
+   0.555,
+   0.575
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.8
+ },
+ "Wall dark": {
+  "alpha": 1.0,
+  "color": [
+   0.0975,
+   0.1075,
+   0.1225
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.8
+ },
+ "Wall grey": {
+  "alpha": 1.0,
+  "color": [
+   0.17,
+   0.175,
+   0.185
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": 0.8
+ },
+ "Window frame": {
+  "alpha": 1.0,
+  "color": [
+   0.055,
+   0.062,
+   0.072
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.3,
+  "roughness": 0.42
+ },
+ "Wood floor": {
+  "alpha": 1.0,
+  "color": [
+   0.045,
+   0.018,
+   0.009
+  ],
+  "emission": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "emission_strength": 0.0,
+  "metallic": 0.0,
+  "roughness": null
+ }
+}

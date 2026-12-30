@@ -11,7 +11,9 @@ UBBMoveSet::UBBMoveSet()
 	// Defaults: UE5 mannequin from the engine templates + CMU mocap retargeted onto it (Tools/unreal/retarget_mocap.py).
 	// Windows picked by analysing the takes (contacts, travel, facing): see the log lines "Dribble clip ..." at start.
 	// Third-party content is git-ignored, so these are soft paths: missing assets just disable the feature that needs them.
-	Mesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")));
+	// Mesh: the player sculpted in Blender (Tools/blender/export_player.py), on the mannequin's skeleton
+	Mesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Player/SKM_Player.SKM_Player")));
+	FallbackMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")));
 	Idle = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle")));
 	JogFwd = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Fwd.MF_Unarmed_Jog_Fwd")));
 	JogBwd = TSoftObjectPtr<UAnimSequence>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Bwd.MF_Unarmed_Jog_Bwd")));

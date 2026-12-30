@@ -4,6 +4,7 @@
 #include "BBCharacterAnimComponent.h"
 #include "BBMoveSet.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "BBGym.h"
 #include "BBHoop.h"
 #include "BBZombie.h"
 #include "BBZombieLook.h"
@@ -31,6 +32,8 @@ namespace
 	{
 		return T < 0.f ? 0.f : FMath::SmoothStep(0.f, BiteHit, T) * (1.f - FMath::SmoothStep(BiteHit + 0.05f, BiteLength, T));
 	}
+
+	const FVector CameraOffset(-560.f, 240.f, 250.f); // far enough to see the whole body and the dribble
 
 	const FLinearColor PlayerSkin(0.3f, 0.5f, 0.3f);
 	const FLinearColor PlayerEyes(1.f, 0.8f, 0.1f);
@@ -156,7 +159,7 @@ ABBShooter::ABBShooter()
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Root);
-	Camera->SetRelativeLocation(FVector(-560.f, 240.f, 250.f)); // far enough to see the whole body and the dribble
+	Camera->SetRelativeLocation(CameraOffset);
 	Camera->SetFieldOfView(70.f);
 	Camera->bUsePawnControlRotation = false;
 
@@ -189,6 +192,7 @@ void ABBShooter::BeginPlay()
 	Ball = GetWorld()->SpawnActor<ABBBall>(GetActorLocation() + FVector(0, 0, 120.f), FRotator::ZeroRotator, Params);
 	Zombie = GetWorld()->SpawnActor<ABBZombie>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 
+	bInGym = BBGym::IsAvailable();
 	ResolveWorldRefs();
 	ResetGame();
 }
@@ -200,7 +204,10 @@ void ABBShooter::SetupSkeletal()
 		return;
 	}
 	Figure->SetFigureVisible(false);
-	BBZombieLook::Dress(Body, PlayerSkin, PlayerEyes);
+	if (!BBZombieLook::IsSculpted(Body)) // the sculpted player stays as he is in the scene
+	{
+		BBZombieLook::Dress(Body, PlayerSkin, PlayerEyes);
+	}
 }
 
 FBBAnimFrameInput ABBShooter::MakeAnimInput(float JumpLift) const
@@ -1040,6 +1047,15 @@ void ABBShooter::UpdateCamera()
 {
 	const FVector Rim = Hoop->GetRimCenter();
 	const FVector Me = GetActorLocation();
+	// Follows the player at a fixed offset, but stays inside the room
+	FVector Eye = GetActorTransform().TransformPosition(CameraOffset);
+	if (bInGym)
+	{
+		const FTransform& Court = Hoop->GetActorTransform();
+		Eye = Court.TransformPosition(BBGym::CameraBounds().GetClosestPointTo(Court.InverseTransformPosition(Eye)));
+	}
+	Camera->SetWorldLocation(Eye);
+
 	FVector LookAt = FMath::Lerp(Me, Rim, 0.3f);
 	LookAt.Z = 160.f + Me.Z;
 	Camera->SetWorldRotation((LookAt - Camera->GetComponentLocation()).Rotation());

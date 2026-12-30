@@ -10,3 +10,9 @@ DerivedDataCache/
 Content/Characters/
 Content/Mocap/
 __pycache__/
+
+# Imported from SourceArt/Gym by Tools/unreal/import_gym.py
+Content/Gym/
+# Sculpted player: its hands come from Epic's mannequin (Tools/blender/export_player.py makes it locally)
+SourceArt/Player/
+Content/Player/

@@ -4,7 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "BBCourt.generated.h"
 
-/** Floor + court markings. Origin = point on the floor under the rim center, +X = into the court. */
+/** Gym (or a plain floor when it is not imported) + court markings. Origin = point on the floor under the rim center, +X = into the court. */
 UCLASS()
 class BASKETBALL3K_API ABBCourt : public AActor
 {
@@ -22,4 +22,6 @@ private:
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> Root;
+
+	FLinearColor LineColor = FLinearColor(0.95f, 0.95f, 0.95f);
 };

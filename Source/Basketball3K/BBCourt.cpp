@@ -1,5 +1,6 @@
 #include "BBCourt.h"
 
+#include "BBGym.h"
 #include "BBUtils.h"
 #include "Components/StaticMeshComponent.h"
 
@@ -9,7 +10,6 @@ namespace
 	constexpr float Baseline = -157.5f;  // rim center is 1.575 m from the baseline
 	constexpr float HalfWidth = 750.f;
 	constexpr float HalfCourtX = Baseline + 1400.f;
-	const FLinearColor LineColor(0.95f, 0.95f, 0.95f);
 }
 
 ABBCourt::ABBCourt()
@@ -23,13 +23,21 @@ void ABBCourt::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Floor (top surface at Z = 0) with a margin around the court
-	BB::AddMesh(this, Root, BB::Cube(), FVector(450.f, 0, -10.f), FRotator::ZeroRotator,
-		FVector(3200.f, 2200.f, 20.f), FLinearColor(0.72f, 0.45f, 0.22f), true);
+	if (BBGym::IsAvailable())
+	{
+		BBGym::Build(this, Root);
+		LineColor = FLinearColor(0.012f, 0.012f, 0.013f); // black lines on the parquet, as in the scene
+	}
+	else
+	{
+		// Floor (top surface at Z = 0) with a margin around the court
+		BB::AddMesh(this, Root, BB::Cube(), FVector(450.f, 0, -10.f), FRotator::ZeroRotator,
+			FVector(3200.f, 2200.f, 20.f), FLinearColor(0.72f, 0.45f, 0.22f), true);
 
-	// Painted key
-	BB::AddMesh(this, Root, BB::Cube(), FVector(Baseline + 290.f, 0, 0.1f), FRotator::ZeroRotator,
-		FVector(580.f, 490.f, 0.2f), FLinearColor(0.55f, 0.12f, 0.08f), false);
+		// Painted key
+		BB::AddMesh(this, Root, BB::Cube(), FVector(Baseline + 290.f, 0, 0.1f), FRotator::ZeroRotator,
+			FVector(580.f, 490.f, 0.2f), FLinearColor(0.55f, 0.12f, 0.08f), false);
+	}
 
 	// Boundary + half court line
 	AddLine({ Baseline, -HalfWidth }, { Baseline, HalfWidth });

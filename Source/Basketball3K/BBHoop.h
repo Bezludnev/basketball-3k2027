@@ -4,6 +4,8 @@
 #include "GameFramework/Actor.h"
 #include "BBHoop.generated.h"
 
+class UStaticMesh;
+
 // Real-world dimensions in cm (FIBA-ish).
 namespace BBHoopDims
 {
@@ -30,6 +32,8 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+	void BuildRimColliders();
+	void BuildGymHoop(UStaticMesh* Mesh);
 	void BuildFallbackRimAndNet();
 
 	UPROPERTY(VisibleAnywhere)

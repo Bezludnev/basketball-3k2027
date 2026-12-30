@@ -23,12 +23,16 @@ bool UBBCharacterAnimComponent::Setup(USkeletalMeshComponent* InBody, const UBBM
 	}
 
 	USkeletalMesh* Mesh = MoveSet->Mesh.LoadSynchronous();
+	if (!Mesh)
+	{
+		Mesh = MoveSet->FallbackMesh.LoadSynchronous();
+	}
 	AnimIdle = MoveSet->Idle.LoadSynchronous();
 	AnimJog = { MoveSet->JogFwd.LoadSynchronous(), MoveSet->JogBwd.LoadSynchronous(),
 		MoveSet->JogLeft.LoadSynchronous(), MoveSet->JogRight.LoadSynchronous() };
 	if (!Mesh || !AnimIdle)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mannequin not found (%s), using the primitive figure"), *MoveSet->Mesh.ToString());
+		UE_LOG(LogTemp, Warning, TEXT("[Basketball3K] Mannequin not found (%s), using the primitive figure"), *MoveSet->FallbackMesh.ToString());
 		return false;
 	}
 
@@ -36,7 +40,7 @@ bool UBBCharacterAnimComponent::Setup(USkeletalMeshComponent* InBody, const UBBM
 	Body->SetAnimInstanceClass(UBBAnimInstance::StaticClass());
 	Body->SetVisibility(true);
 	bSkeletal = true;
-	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Using the skeletal mannequin"));
+	UE_LOG(LogTemp, Log, TEXT("[Basketball3K] Using the skeletal mesh %s"), *Mesh->GetName());
 	SetupMocap();
 	return true;
 }

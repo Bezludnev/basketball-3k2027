@@ -5,6 +5,12 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 
+namespace
+{
+	// Backboard collider, the same with every visual
+	const float BoardFrontX = -(ABBHoop::GetRimRingRadius() + BBHoopDims::RimTubeRadius + BBHoopDims::RimToBoard);
+	constexpr float BoardT = 5.f, BoardBottom = 290.f, BoardW = 183.f, BoardH = 107.f;
+}
 
 ABBHoop::ABBHoop()
 {
@@ -22,16 +28,20 @@ void ABBHoop::BeginPlay()
 {
 	Super::BeginPlay();
 
+	BuildRimColliders();
+	if (UStaticMesh* GymHoop = BB::LoadOptionalMesh(TEXT("/Game/Gym/SM_Gym_Hoop.SM_Gym_Hoop")))
+	{
+		BuildGymHoop(GymHoop);
+		return;
+	}
+
 	const FLinearColor White(0.92f, 0.92f, 0.95f);
 	const FLinearColor Red(0.8f, 0.08f, 0.04f);
 	const FLinearColor Steel(0.18f, 0.2f, 0.24f);
 	const FLinearColor Orange(1.f, 0.3f, 0.03f);
 
 	const float R = GetRimRingRadius();
-	const float BoardFrontX = -(R + BBHoopDims::RimTubeRadius + BBHoopDims::RimToBoard);
-	const float BoardT = 5.f;
 	const float BoardCX = BoardFrontX - BoardT * 0.5f;
-	const float BoardBottom = 290.f, BoardW = 183.f, BoardH = 107.f;
 
 	// Backboard
 	BB::AddMesh(this, Root, BB::Cube(), FVector(BoardCX, 0, BoardBottom + BoardH * 0.5f), FRotator::ZeroRotator,
@@ -64,19 +74,6 @@ void ABBHoop::BeginPlay()
 		FVector(FMath::Abs(ArmEnd - PoleX), 14, 14), Steel, true);
 	BB::AddMesh(this, Root, BB::Cube(), FVector(PoleX - 20.f, 0, 30.f), FRotator::ZeroRotator, FVector(120, 100, 60), Steel, true);
 
-	// Rim collision: ring of small spheres (works with any visual)
-	for (int32 i = 0; i < BBHoopDims::RimColliderCount; ++i)
-	{
-		const float A = 2.f * UE_PI * i / BBHoopDims::RimColliderCount;
-		USphereComponent* S = NewObject<USphereComponent>(this);
-		S->InitSphereRadius(BBHoopDims::RimTubeRadius + 0.3f);
-		S->SetCollisionProfileName(TEXT("BlockAll"));
-		S->SetupAttachment(Root);
-		S->SetRelativeLocation(FVector(R * FMath::Cos(A), R * FMath::Sin(A), BBHoopDims::RimHeight));
-		S->RegisterComponent();
-		AddInstanceComponent(S);
-	}
-
 	// Rim + net visual: Blender model if imported, otherwise primitives
 	if (UStaticMesh* RimMesh = BB::LoadOptionalMesh(TEXT("/Game/Models/SM_RimNet.SM_RimNet")))
 	{
@@ -92,6 +89,41 @@ void ABBHoop::BeginPlay()
 	else
 	{
 		BuildFallbackRimAndNet();
+	}
+}
+
+void ABBHoop::BuildRimColliders()
+{
+	// Ring of small spheres (works with any visual)
+	const float R = GetRimRingRadius();
+	for (int32 i = 0; i < BBHoopDims::RimColliderCount; ++i)
+	{
+		const float A = 2.f * UE_PI * i / BBHoopDims::RimColliderCount;
+		USphereComponent* S = NewObject<USphereComponent>(this);
+		S->InitSphereRadius(BBHoopDims::RimTubeRadius + 0.3f);
+		S->SetCollisionProfileName(TEXT("BlockAll"));
+		S->SetupAttachment(Root);
+		S->SetRelativeLocation(FVector(R * FMath::Cos(A), R * FMath::Sin(A), BBHoopDims::RimHeight));
+		S->RegisterComponent();
+		AddInstanceComponent(S);
+	}
+}
+
+void ABBHoop::BuildGymHoop(UStaticMesh* Mesh)
+{
+	// The export already fits the visual to the rim and board colliders
+	BB::AddMeshRaw(this, Root, Mesh, FVector::ZeroVector, FRotator::ZeroRotator, FVector(1.f), false);
+	BB::AddCollider(this, Root, FVector(BoardFrontX - BoardT * 0.5f, 0.f, BoardBottom + BoardH * 0.5f), FVector(BoardT, BoardW, BoardH));
+
+	// Rolling base with the padding, and the bent arm
+	BB::AddCollider(this, Root, FVector(-295.f, 0.f, 62.f), FVector(196.f, 124.f, 125.f));
+	const FVector Arm[] = { FVector(-312.f, 0.f, 70.f), FVector(-277.f, 0.f, 190.f), FVector(-192.f, 0.f, 300.f), FVector(-54.f, 0.f, 338.f) };
+	for (int32 i = 0; i + 1 < UE_ARRAY_COUNT(Arm); ++i)
+	{
+		UStaticMeshComponent* C = BB::AddMeshRaw(this, Root, BB::Cylinder(), FVector::ZeroVector, FRotator::ZeroRotator, FVector(1.f), true);
+		C->SetVisibility(false);
+		BB::PlaceSegment(C, GetActorTransform().TransformPosition(Arm[i]), GetActorTransform().TransformPosition(Arm[i + 1]), 10.f, 10.f,
+			GetActorUpVector());
 	}
 }
 

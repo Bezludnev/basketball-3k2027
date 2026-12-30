@@ -1,6 +1,7 @@
 #include "BBGameMode.h"
 
 #include "BBCourt.h"
+#include "BBGym.h"
 #include "BBHoop.h"
 #include "BBHUD.h"
 #include "BBShooter.h"
@@ -41,9 +42,18 @@ void ABBGameMode::SpawnEnvironment()
 	World->SpawnActor<ABBCourt>(FVector::ZeroVector, FRotator::ZeroRotator);
 	World->SpawnActor<ABBHoop>(FVector::ZeroVector, FRotator::ZeroRotator);
 
-	// Lighting only if the map has none (the default map is empty). Low sun: long shadows, zombie dusk.
-	if (!TActorIterator<ADirectionalLight>(World))
+	// Lighting only if the map has none (the default map is empty)
+	if (TActorIterator<ADirectionalLight>(World))
 	{
+		return;
+	}
+	if (BBGym::IsAvailable())
+	{
+		BBGym::SpawnLighting(World);
+	}
+	else
+	{
+		// Outdoor court. Low sun: long shadows, zombie dusk.
 		if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0.f, 0.f, 1000.f), FRotator(-14.f, 35.f, 0.f)))
 		{
 			if (UDirectionalLightComponent* L = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))

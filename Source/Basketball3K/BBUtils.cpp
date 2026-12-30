@@ -57,6 +57,13 @@ namespace BB
 		return C;
 	}
 
+	UStaticMeshComponent* AddCollider(AActor* Owner, USceneComponent* Parent, const FVector& RelLocation, const FVector& SizeCm)
+	{
+		UStaticMeshComponent* C = AddMeshRaw(Owner, Parent, Cube(), RelLocation, FRotator::ZeroRotator, SizeCm / 100.f, true);
+		C->SetVisibility(false);
+		return C;
+	}
+
 	void PlaceSegment(UStaticMeshComponent* Comp, const FVector& A, const FVector& B,
 		float RadiusX, float RadiusY, const FVector& XHint)
 	{

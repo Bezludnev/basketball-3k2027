@@ -51,6 +51,7 @@
 | `BBGameMode` | спавнит площадку, кольцо, свет; задаёт pawn и HUD |
 | `BBCourt` | паркет и разметка FIBA (трёхочковая 6.75 м, штрафная, зона) |
 | `BBHoop` | щит, стойка, кольцо 45.7 см на высоте 3.05 м; коллизия дужки = 32 маленькие сферы |
+| `BBGym` | спортзал из Blender: комната, реквизит, коллизии стен, свет через окна, границы камеры. Нет ассетов в `/Game/Gym` = уличная площадка из примитивов |
 | `BBBall` | мяч 24 см, 0.62 кг, физика Chaos + CCD, отскок 0.72 |
 | `BBShooter` | зомби игрока и правила: ввод, движение, переводы, укусы, 24 секунды, шкала, очки; процедурный jump shot (monotone cubic splines) |
 | `BBZombie` | бот-защитник: держится между игроком и кольцом, замахивается на мяч, поднимает руки на бросок, падает, замирает |
@@ -66,10 +67,23 @@
 | `Tools/blender/cmu_add_dummy_mesh.py` | делает FBX-скелеты без меша (CMU) пригодными для Unreal: добавляет «палочного человечка», чинит единицы (`blender -b --factory-startup -P cmu_add_dummy_mesh.py -- <in> <out>`) |
 | `Tools/unreal/retarget_mocap.py` | импорт стороннего mocap со своим скелетом, IK Rig + IK Retargeter, пакетный перенос клипов на манекена (`UnrealEditor-Cmd ... -run=pythonscript -script="retarget_mocap.py --src <dir> --name CMU"`) |
 | `Tools/unreal/create_moveset.py` | создаёт `DA_MoveSet_<name>` из выбранных клипов (`--name CMU --dribble ... --shot ...`) |
+| `Tools/blender/export_gym.py` | зал из сцены Blender → `SourceArt/Gym` (FBX, запечённый паркет и город, таблица материалов) |
+| `Tools/blender/export_player.py` | фигура в костюме из той же сцены → `SourceArt/Player`. Кисти взяты с манекена Epic, поэтому в git только скрипт |
+| `Tools/unreal/import_gym.py` | импорт зала и фигуры в `/Game/Gym` и `/Game/Player`, материалы, скелет манекена |
 
 Физика броска: скорость считается по баллистике так, чтобы мяч прошёл через центр кольца под углом вылета 55°, затем ошибка тайминга превращается в ошибку скорости (±0.6% в зелёной зоне), плюс небольшой случайный разброс по направлению. Дальше всё решает физика: отскоки от дужки и щита честные.
 
 Параметры (угол, ширина зон, скорость шкалы, число атак) вынесены в `UPROPERTY` в `BBShooter.h`.
+
+## Спортзал
+
+Исходники зала лежат в `SourceArt/Gym`, импорт запускается один раз (первый запуск долгий, собираются шейдеры):
+
+```
+UnrealEditor-Cmd.exe "<repo>\Basketball3K.uproject" -run=pythonscript -unattended -nosplash -AllowCommandletRendering -script="<repo>\Tools\unreal\import_gym.py"
+```
+
+Без него игра работает на уличной площадке. Фигура в костюме есть только там, где под рукой сцена Blender (`export_player.py`), иначе играет манекен.
 
 ## Mocap
 

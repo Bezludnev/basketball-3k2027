@@ -43,8 +43,13 @@ class BASKETBALL3K_API UBBMoveSet : public UPrimaryDataAsset
 public:
 	UBBMoveSet();
 
+	/** Body on the UE5 mannequin skeleton. */
 	UPROPERTY(EditAnywhere, Category = "Character")
 	TSoftObjectPtr<USkeletalMesh> Mesh;
+
+	/** Used when Mesh is not imported on this PC. */
+	UPROPERTY(EditAnywhere, Category = "Character")
+	TSoftObjectPtr<USkeletalMesh> FallbackMesh;
 
 	/** Standing without the ball (after a shot). Also the arms while moving without the ball when dribble clips drive the legs. */
 	UPROPERTY(EditAnywhere, Category = "Locomotion")

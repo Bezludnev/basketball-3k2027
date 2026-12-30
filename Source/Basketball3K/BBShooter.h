@@ -216,6 +216,8 @@ private:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UBBCharacterAnimComponent> CharacterAnim;
 
+	bool bInGym = false;
+
 	// Shot timeline used by UpdateShot (procedural defaults, replaced by the mocap clip)
 	float ShotReleaseAt = 0.56f;
 	float ShotEndAt = 1.5f;

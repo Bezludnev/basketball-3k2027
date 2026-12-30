@@ -30,6 +30,9 @@ namespace BB
 	UStaticMeshComponent* AddMeshRaw(AActor* Owner, USceneComponent* Parent, UStaticMesh* Mesh,
 		const FVector& RelLocation, const FRotator& RelRotation, const FVector& Scale, bool bCollide);
 
+	// Invisible box that only collides. SizeCm = full size.
+	UStaticMeshComponent* AddCollider(AActor* Owner, USceneComponent* Parent, const FVector& RelLocation, const FVector& SizeCm);
+
 	// World-space placement of a 100cm basic shape stretched between A and B.
 	// RadiusX/RadiusY are half-sizes across the segment; XHint orients the X half-size.
 	void PlaceSegment(UStaticMeshComponent* Comp, const FVector& A, const FVector& B,
